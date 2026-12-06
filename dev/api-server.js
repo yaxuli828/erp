@@ -183,7 +183,7 @@ async function handle(req, res, url, body) {
 		await requirePerm(auth, 'btn:units:create');
 		const { name, unit_type, alias } = body;
 		const uname = String(name ?? '').trim();
-		if (!uname) throw new ApiError(400, '名称必填');
+		if (!uname) throw new ApiError(400, '名称不能为空');
 		const [dup] = await pool.query('SELECT id FROM units WHERE name = ?', [uname]);
 		if (dup.length) throw new ApiError(400, `单位「${uname}」已经有了，换个名字吧`);
 		await pool.query(
@@ -231,7 +231,7 @@ async function handle(req, res, url, body) {
 		if (m === 'PUT') {
 			await requirePerm(auth, 'btn:units:update');
 			const uname = String(body.name ?? '').trim();
-			if (!uname) throw new ApiError(400, '名称必填');
+			if (!uname) throw new ApiError(400, '名称不能为空');
 			const [dup] = await pool.query('SELECT id FROM units WHERE name = ? AND id <> ?', [uname, id]);
 			if (dup.length) throw new ApiError(400, `单位「${uname}」已经有了，换个名字吧`);
 			await pool.query('UPDATE units SET name = ?, alias = ?, updated_by = ? WHERE id = ?', [uname, body.alias || '', auth.username, id]);
@@ -261,7 +261,7 @@ async function handle(req, res, url, body) {
 		const auth = await getAuth(req);
 		await requirePerm(auth, 'btn:categories:create');
 		const name = String(body.name ?? '').trim();
-		if (!name) throw new ApiError(400, '名称必填');
+		if (!name) throw new ApiError(400, '分类名称不能为空');
 		let parent = null;
 		if (body.parent_id) {
 			parent = (await pool.query('SELECT id, level FROM categories WHERE id = ?', [body.parent_id]))[0][0];
@@ -340,7 +340,7 @@ async function handle(req, res, url, body) {
 		if (m === 'PUT') {
 			await requirePerm(auth, 'btn:categories:update');
 			const name = String(body.name ?? '').trim();
-			if (!name) throw new ApiError(400, '名称必填');
+			if (!name) throw new ApiError(400, '分类名称不能为空');
 			const [row] = await pool.query('SELECT parent_id FROM categories WHERE id = ?', [id]);
 			if (!row.length) throw new ApiError(404, '分类不存在');
 			const [dup] = await pool.query('SELECT id FROM categories WHERE name = ? AND parent_id <=> ? AND id <> ?', [name, row[0].parent_id, id]);
@@ -402,7 +402,8 @@ async function handle(req, res, url, body) {
 	if (p === '/api/users' && m === 'POST') {
 		const auth = await getAuth(req);
 		await requirePerm(auth, 'btn:users:create');
-		if (!body.username || !body.password) throw new ApiError(400, '用户名和密码必填');
+		if (!body.username) throw new ApiError(400, '用户名不能为空');
+		if (!body.password) throw new ApiError(400, '密码不能为空');
 		const [dup] = await pool.query('SELECT id FROM users WHERE username = ?', [body.username]);
 		if (dup.length) throw new ApiError(400, `用户名「${body.username}」已经有了，换个名字吧`);
 		const id = await createUser(body, auth.username);
@@ -477,7 +478,8 @@ async function handle(req, res, url, body) {
 		const auth = await getAuth(req);
 		await requirePerm(auth, 'menu:permission:roles');
 		const code = String(body.code ?? '').trim();
-		if (!code || !body.name) throw new ApiError(400, '角色编码和名称必填');
+		if (!code) throw new ApiError(400, '角色编码不能为空');
+		if (!body.name) throw new ApiError(400, '角色名称不能为空');
 		const [dup] = await pool.query('SELECT id FROM roles WHERE code = ?', [code]);
 		if (dup.length) throw new ApiError(400, `角色编码「${code}」已经有了，换个编码吧`);
 		const [r] = await pool.query('INSERT INTO roles (code, name, remark, is_system) VALUES (?, ?, ?, 0)', [code, body.name, body.remark || '']);

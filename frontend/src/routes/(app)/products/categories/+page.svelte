@@ -126,7 +126,21 @@
 		showDel = true;
 	}
 
+	function closeCat() {
+		showCat = false;
+		toast = '';
+	}
+
+	function closeDel() {
+		showDel = false;
+		toast = '';
+	}
+
 	async function saveCat() {
+		if (!catForm.name.trim()) {
+			showToast('分类名称不能为空');
+			return;
+		}
 		saving = true;
 		try {
 			if (catEditId) {
@@ -239,7 +253,7 @@
 <h1>分类维护</h1>
 
 {#if error}<p class="error">{error}</p>{/if}
-{#if toast}<div class="toast" role="alert">{toast}</div>{/if}
+{#if toast && !showCat && !showDel}<div class="toast" role="alert">{toast}</div>{/if}
 
 <div class="toolbar">
 	{#if session.can('btn:categories:search')}
@@ -312,16 +326,17 @@
 {/if}
 
 {#if showCat}
-	<div class="overlay" onclick={() => (showCat = false)}>
+	<div class="overlay" onclick={closeCat}>
 		<div class="modal" role="dialog" aria-modal="true" onclick={(e) => e.stopPropagation()}>
+			{#if toast}<div class="toast" role="alert">{toast}</div>{/if}
 			<h2>{catEditId ? '分类改名' : catForm.parent_id ? '新增子分类' : '新增一级分类'}</h2>
 			<form onsubmit={(e) => { e.preventDefault(); saveCat(); }}>
 				{#if catForm.parent_id}
 					<p class="muted parent-line">上级分类：{catForm.parent_name}</p>
 				{/if}
-				<label>分类名称 *<input bind:value={catForm.name} autocomplete="off" required /></label>
+				<label>分类名称 *<input bind:value={catForm.name} autocomplete="off" /></label>
 				<div class="actions">
-					<button type="button" onclick={() => (showCat = false)}>取消</button>
+					<button type="button" onclick={closeCat}>取消</button>
 					<button type="submit" class="primary" disabled={saving}>{saving ? '保存中…' : '保存'}</button>
 				</div>
 			</form>
@@ -330,12 +345,13 @@
 {/if}
 
 {#if showDel}
-	<div class="overlay" onclick={() => (showDel = false)}>
+	<div class="overlay" onclick={closeDel}>
 		<div class="modal" role="dialog" aria-modal="true" onclick={(e) => e.stopPropagation()}>
+			{#if toast}<div class="toast" role="alert">{toast}</div>{/if}
 			<h2>删除分类</h2>
 			<p>确定删除分类「{delTarget?.name}」吗？</p>
 			<div class="actions">
-				<button type="button" onclick={() => (showDel = false)}>取消</button>
+				<button type="button" onclick={closeDel}>取消</button>
 				<button type="button" class="danger" onclick={confirmDelete}>删除</button>
 			</div>
 		</div>
@@ -385,4 +401,6 @@
 	.modal input:focus { outline: none; border-color: #1677ff; }
 	.modal .actions { display: flex; gap: 0.5rem; justify-content: flex-end; margin-top: 0.8rem; }
 	.toast { position: fixed; top: 24px; left: 50%; transform: translateX(-50%); background: rgb(0 0 0 / 0.75); color: #fff; padding: 0.5rem 1.2rem; border-radius: 4px; font-size: 0.9rem; z-index: 100; }
+	.modal { position: relative; }
+	.modal .toast { position: absolute; top: 10px; }
 </style>

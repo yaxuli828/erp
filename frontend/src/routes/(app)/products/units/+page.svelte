@@ -80,6 +80,11 @@
 		showForm = true;
 	}
 
+	function closeForm() {
+		showForm = false;
+		toast = '';
+	}
+
 	async function save() {
 		if (!form.name.trim()) {
 			showToast('名称不能为空');
@@ -181,7 +186,7 @@
 	</div>
 </div>
 
-{#if toast}
+{#if toast && !showForm}
 	<div class="toast" role="alert">{toast}</div>
 {/if}
 
@@ -227,14 +232,15 @@
 {/if}
 
 {#if showForm}
-	<div class="overlay" onclick={() => (showForm = false)}>
+	<div class="overlay" onclick={closeForm}>
 		<div class="modal" role="dialog" aria-modal="true" onclick={(e) => e.stopPropagation()}>
+			{#if toast}<div class="toast" role="alert">{toast}</div>{/if}
 			<h2>{editId ? '编辑单位' : '新增单位'}</h2>
 			<form onsubmit={(e) => { e.preventDefault(); save(); }}>
 				<label>名称 *<input bind:value={form.name} autocomplete="off" /></label>
 				<label>别名<input bind:value={form.alias} autocomplete="off" /></label>
 				<div class="actions">
-					<button type="button" onclick={() => (showForm = false)}>取消</button>
+					<button type="button" onclick={closeForm}>取消</button>
 					<button type="submit" class="primary" disabled={saving}>{saving ? '保存中…' : '保存'}</button>
 				</div>
 			</form>
@@ -284,4 +290,6 @@
 	.preview-line { display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; }
 	.import-actions { margin-top: 1rem; }
 	.toast { position: fixed; top: 24px; left: 50%; transform: translateX(-50%); background: rgb(0 0 0 / 0.75); color: #fff; padding: 0.5rem 1.2rem; border-radius: 4px; font-size: 0.9rem; z-index: 100; }
+	.modal { position: relative; }
+	.modal .toast { position: absolute; top: 10px; }
 </style>

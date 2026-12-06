@@ -137,7 +137,26 @@
 		showUser = true;
 	}
 
+	function closeUser() {
+		showUser = false;
+		toast = '';
+	}
+
 	async function saveUser() {
+		if (!userForm.username.trim()) {
+			showToast('用户名不能为空');
+			return;
+		}
+		if (!userEditId) {
+			if (!userForm.password) {
+				showToast('密码不能为空');
+				return;
+			}
+			if (userForm.password.length < 6) {
+				showToast('密码至少 6 位');
+				return;
+			}
+		}
 		saving = true;
 		try {
 			if (userEditId) {
@@ -212,7 +231,7 @@
 <h1>用户管理</h1>
 
 {#if error}<p class="error">{error}</p>{/if}
-{#if toast}<div class="toast" role="alert">{toast}</div>{/if}
+{#if toast && !showUser}<div class="toast" role="alert">{toast}</div>{/if}
 
 <div class="toolbar">
 	<div class="search">
@@ -274,12 +293,13 @@
 {/if}
 
 {#if showUser}
-	<div class="overlay" onclick={() => (showUser = false)}>
+	<div class="overlay" onclick={closeUser}>
 		<div class="modal" role="dialog" aria-modal="true" onclick={(e) => e.stopPropagation()}>
+			{#if toast}<div class="toast" role="alert">{toast}</div>{/if}
 			<h2>{userEditId ? '编辑用户' : '新增用户'}</h2>
 			<form onsubmit={(e) => { e.preventDefault(); saveUser(); }}>
-				<label>用户名 *<input bind:value={userForm.username} disabled={!!userEditId} autocomplete="off" required /></label>
-				<label>{userEditId ? '新密码（留空不修改）' : '密码（至少 6 位）'}<input bind:value={userForm.password} type="password" autocomplete="new-password" required={!userEditId} /></label>
+				<label>用户名 *<input bind:value={userForm.username} disabled={!!userEditId} autocomplete="off" /></label>
+				<label>{userEditId ? '新密码（留空不修改）' : '密码（至少 6 位）'}<input bind:value={userForm.password} type="password" autocomplete="new-password" /></label>
 				<label>显示名<input bind:value={userForm.display_name} autocomplete="off" /></label>
 				<div class="cb-group">
 					<span class="cb-title">角色</span>
@@ -298,7 +318,7 @@
 					</div>
 				</div>
 				<div class="actions">
-					<button type="button" onclick={() => (showUser = false)}>取消</button>
+					<button type="button" onclick={closeUser}>取消</button>
 					<button type="submit" class="primary" disabled={saving}>{saving ? '保存中…' : '保存'}</button>
 				</div>
 			</form>
@@ -340,4 +360,6 @@
 	.pager button { padding: 0.3rem 0.7rem; border: 1px solid #d9d9d9; border-radius: 4px; background: #fff; cursor: pointer; }
 	.pager button:disabled { opacity: 0.5; cursor: default; }
 	.toast { position: fixed; top: 24px; left: 50%; transform: translateX(-50%); background: rgb(0 0 0 / 0.75); color: #fff; padding: 0.5rem 1.2rem; border-radius: 4px; font-size: 0.9rem; z-index: 100; }
+	.modal { position: relative; }
+	.modal .toast { position: absolute; top: 10px; }
 </style>
