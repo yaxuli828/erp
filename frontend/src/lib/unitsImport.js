@@ -38,3 +38,24 @@ export async function parseUnitFile(file) {
 	const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
 	return parseUnitRows(rows);
 }
+// 生成并下载导入模板（名称/别名表头 + 示例行）
+export async function downloadUnitTemplate() {
+	const XLSX = await import('xlsx');
+	const ws = XLSX.utils.aoa_to_sheet([
+		['名称', '别名'],
+		['米', 'm'],
+		['公斤', 'kg']
+	]);
+	const wb = XLSX.utils.book_new();
+	XLSX.utils.book_append_sheet(wb, ws, '单位导入');
+	const buf = XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
+	const blob = new Blob([buf], {
+		type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+	});
+	const url = URL.createObjectURL(blob);
+	const a = document.createElement('a');
+	a.href = url;
+	a.download = '单位导入模板.xlsx';
+	a.click();
+	URL.revokeObjectURL(url);
+}

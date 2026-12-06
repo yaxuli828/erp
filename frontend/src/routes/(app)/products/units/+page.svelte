@@ -3,7 +3,7 @@
 	import { api } from '$lib/api';
 	import { session } from '$lib/session.svelte.js';
 	import DataTable from '$lib/DataTable.svelte';
-	import { parseUnitFile } from '$lib/unitsImport.js';
+	import { parseUnitFile, downloadUnitTemplate } from '$lib/unitsImport.js';
 
 	let list = $state([]);
 	let query = $state('');
@@ -248,7 +248,14 @@
 {#if showImport}
 	<div class="overlay" onclick={() => (showImport = false)}>
 		<div class="modal" role="dialog" aria-modal="true" onclick={(e) => e.stopPropagation()}>
-			<h2>单位导入</h2>
+			<div class="modal-head">
+				<h2>单位导入</h2>
+				<button type="button" class="modal-close" onclick={() => (showImport = false)} aria-label="关闭" title="关闭">
+					<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+						<line x1="6" y1="6" x2="18" y2="18" /><line x1="18" y1="6" x2="6" y2="18" />
+					</svg>
+				</button>
+			</div>
 			<div
 				class="dropzone"
 				class:drag={importDrag}
@@ -262,6 +269,7 @@
 				{:else}
 					<p>拖拽 Excel 文件到此处</p>
 					<p class="muted">或点击选择文件（.xlsx / .xls / .csv，首行表头：名称、别名）</p>
+					<button type="button" class="tpl-btn" onclick={downloadUnitTemplate}>下载导入模板</button>
 				{/if}
 				<input type="file" accept=".xlsx,.xls,.csv" style="display:none"
 					onchange={(e) => handleImportFile(e.target.files?.[0])} />
@@ -344,6 +352,12 @@
 	.modal input:focus { outline: none; border-color: #1677ff; }
 	.modal .actions { display: flex; gap: 0.5rem; justify-content: flex-end; margin-top: 0.8rem; }
 	.btn-group { display: flex; gap: 0.5rem; }
+	.modal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.9rem; }
+	.modal-head h2 { margin: 0; }
+	.modal-close { background: none; border: none; padding: 2px; cursor: pointer; color: #999; display: flex; }
+	.modal-close:hover { color: #333; }
+	.tpl-btn { margin-top: 0.5rem; padding: 0.3rem 0.8rem; border: 1px solid #1677ff; border-radius: 4px; background: #fff; color: #1677ff; cursor: pointer; }
+	.tpl-btn:hover { background: #f0f7ff; }
 	.dropzone { border: 2px dashed #d9d9d9; border-radius: 8px; padding: 1.4rem 1rem; text-align: center; cursor: pointer; }
 	.dropzone.drag { border-color: #1677ff; background: #f0f7ff; }
 	.dropzone p { margin: 0.2rem 0; font-size: 0.9rem; }
