@@ -8,6 +8,14 @@
 	let editId = $state(0);
 	let saving = $state(false);
 	let form = $state({ name: '', alias: '' });
+	let toast = $state('');
+	let toastTimer = null;
+
+	function showToast(msg) {
+		toast = msg;
+		if (toastTimer) clearTimeout(toastTimer);
+		toastTimer = setTimeout(() => (toast = ''), 2500);
+	}
 
 	async function load() {
 		try {
@@ -31,8 +39,11 @@
 	}
 
 	async function save() {
+		if (!form.name.trim()) {
+			showToast('名称不能为空');
+			return;
+		}
 		saving = true;
-		error = '';
 		try {
 			const body = JSON.stringify({ ...form, name: form.name.trim() });
 			if (editId) await api(`/api/units/${editId}`, { method: 'PUT', body });
@@ -40,7 +51,7 @@
 			showForm = false;
 			await load();
 		} catch (e) {
-			error = e.message;
+			showToast(e.message);
 		} finally {
 			saving = false;
 		}
@@ -67,12 +78,16 @@
 	<button class="primary" onclick={startCreate}>新增单位</button>
 </div>
 
+{#if toast}
+	<div class="toast" role="alert">{toast}</div>
+{/if}
+
 {#if showForm}
 	<div class="overlay" onclick={() => (showForm = false)}>
 		<div class="modal" role="dialog" aria-modal="true" onclick={(e) => e.stopPropagation()}>
 			<h2>{editId ? '编辑单位' : '新增单位'}</h2>
 			<form onsubmit={(e) => { e.preventDefault(); save(); }}>
-				<label>名称 *<input bind:value={form.name} required /></label>
+				<label>名称 *<input bind:value={form.name} /></label>
 				<label>别名<input bind:value={form.alias} /></label>
 				<div class="actions">
 					<button type="button" onclick={() => (showForm = false)}>取消</button>
@@ -138,4 +153,16 @@
 	.tag.system { background: #e6f4ff; color: #1677ff; }
 	.muted { color: #999; font-size: 0.85rem; }
 	.error { color: #c0392b; }
+	.toast {
+		position: fixed;
+		top: 24px;
+		left: 50%;
+		transform: translateX(-50%);
+		background: rgb(0 0 0 / 0.75);
+		color: #fff;
+		padding: 0.5rem 1.2rem;
+		border-radius: 4px;
+		font-size: 0.9rem;
+		z-index: 100;
+	}
 </style>
