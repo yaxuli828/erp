@@ -32,12 +32,13 @@
 		page = 1;
 	}
 
-	const PAGE_SIZE = 10;
+	const PAGE_SIZES = [100, 300, 500, 800];
+	let pageSize = $state(100);
 	let page = $state(1);
 	const paged = $derived(
-		visible.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
+		visible.slice((page - 1) * pageSize, page * pageSize)
 	);
-	const totalPages = $derived(Math.max(1, Math.ceil(visible.length / PAGE_SIZE)));
+	const totalPages = $derived(Math.max(1, Math.ceil(visible.length / pageSize)));
 
 	async function load() {
 		try {
@@ -167,6 +168,15 @@
 </div>
 
 <div class="pager">
+	<label class="ps">
+		每页显示
+		<select bind:value={pageSize} onchange={() => (page = 1)}>
+			{#each PAGE_SIZES as n (n)}
+				<option value={n}>{n}</option>
+			{/each}
+		</select>
+		条
+	</label>
 	<span class="total">共 {visible.length} 条</span>
 	<button disabled={page <= 1} onclick={() => page--}>上一页</button>
 	<span class="info">第 {page} / {totalPages} 页</span>
@@ -194,6 +204,8 @@
 	}
 	.search-btn:hover { color: #1677ff; }
 	.pager { display: flex; gap: 0.6rem; align-items: center; justify-content: flex-end; margin-top: 0.8rem; }
+	.pager .ps { display: flex; align-items: center; gap: 0.4rem; font-size: 0.85rem; color: #666; margin-right: auto; }
+	.pager .ps select { padding: 0.25rem 0.4rem; border: 1px solid #d9d9d9; border-radius: 4px; }
 	.pager button { padding: 0.3rem 0.8rem; border: 1px solid #d9d9d9; border-radius: 4px; background: #fff; cursor: pointer; }
 	.pager button:disabled { color: #bbb; cursor: default; }
 	.pager .total, .pager .info { font-size: 0.85rem; color: #666; }
