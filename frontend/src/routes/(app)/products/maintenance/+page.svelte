@@ -28,7 +28,9 @@
 	let units = $state([]);
 	let unitsOk = $state(false);
 
-	const catItems = $derived(tree.map((c) => ({ value: c.id, label: '　'.repeat(c.level - 1) + c.name })));
+	const catItems = $derived(
+		tree.map((c) => ({ value: c.id, label: '　'.repeat(c.level - 1) + c.name, text: c.name }))
+	);
 	const unitItems = $derived(
 		units
 			.filter((u) => u.unit_type === (addType === 'weight' ? 'weight' : 'count'))

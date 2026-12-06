@@ -1,6 +1,7 @@
 <script>
 	// 可搜索选择框：输入过滤选项、点击或回车选中，用于分类 / 单位等选择场景
-	// items: [{ value, label }]；value 双向绑定选中项的 value
+	// items: [{ value, label, text? }]；label 用于下拉展示（可含缩进），text 为选中后填入输入框的纯文本（缺省同 label）
+	// value 双向绑定选中项的 value
 	let {
 		items = [],
 		value = $bindable(),
@@ -36,7 +37,7 @@
 <div class="cb">
 	<input
 		class="cb-input"
-		value={open ? q : (selected?.label ?? '')}
+		value={open ? q : (selected?.text ?? selected?.label ?? '')}
 		placeholder={placeholder}
 		autocomplete="off"
 		onfocus={() => {
