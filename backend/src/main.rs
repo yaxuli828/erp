@@ -35,7 +35,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     }
 
     let state = AppState { db: db.clone() };
-    seed_default_admin(&db).await;
     let app = routes::router(state)
         .layer(TraceLayer::new_for_http())
         .layer(
@@ -50,38 +49,5 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     tracing::info!("ERP 后端服务启动: http://{addr}");
     axum::serve(listener, app).await?;
     Ok(())
-}
-
-/// 首次启动时创建默认管理员（admin / admin123），提示用户尽快修改
-async fn seed_default_admin(db: &MySqlPool) {
-    let count: Result<(i64,), sqlx::Error> = sqlx::query_as("SELECT COUNT(*) FROM users")
-        .fetch_one(db)
-        .await;
-    let count = match count {
-        Ok(c) => c.0,
-        Err(e) => {
-            tracing::warn!("users 表尚未就绪，跳过默认管理员创建（请先执行迁移）: {e}");
-            return;
-        }
-    };
-    if count > 0 {
-        return;
-    }
-    match auth::hash_password("admin123") {
-        Ok(hash) => {
-            let result = sqlx::query(
-                "INSERT INTO users (username, password_hash, display_name, role) \
-                 VALUES ('admin', ?, '系统管理员', 'admin')",
-            )
-            .bind(hash)
-            .execute(db)
-            .await;
-            match result {
-                Ok(_) => tracing::warn!("已创建默认管理员 admin / admin123，请登录后立即修改密码"),
-                Err(e) => tracing::warn!("创建默认管理员失败: {e}"),
-            }
-        }
-        Err(e) => tracing::warn!("密码哈希失败: {e:?}"),
-    }
 }
 

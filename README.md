@@ -63,6 +63,8 @@ npm run dev
 |---|---|---|---|
 | GET | `/api/health` | 无 | 服务与数据库健康检查 |
 | POST | `/api/auth/login` | 无 | 登录，返回 JWT 与用户信息 |
+| GET | `/api/auth/bootstrap` | 无 | 系统是否需要初始注册（无用户时为 true） |
+| POST | `/api/auth/register` | 仅初始 | 创建首个管理员（有用户后返回 403） |
 | GET | `/api/auth/me` | Bearer | 当前登录用户 |
 | GET | `/api/items` | Bearer | 条目列表 |
 | GET | `/api/items/:id` | Bearer | 条目详情 |
@@ -78,7 +80,8 @@ npm run dev
 
 ### 账号与密钥
 
-- 首次启动自动创建默认管理员 **admin / admin123**，请登录后立即修改
+- **无默认账号**：系统初始化后首次打开登录页会显示「创建管理员」表单，
+  注册的第一个用户成为管理员；此后注册接口关闭（仅能由管理员在用户管理中添加用户）
 - 角色：`admin`（管理员）/ `operator`（操作员）
 - 生产环境务必设置 `JWT_SECRET` 环境变量（见 `backend/.env.example`）
 
