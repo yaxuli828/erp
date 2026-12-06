@@ -6,11 +6,13 @@
 	let password = $state('');
 	let error = $state('');
 	let loading = $state(false);
+	let invalid = $state(false);
 
 	async function submit(e) {
 		e.preventDefault();
 		loading = true;
 		error = '';
+		invalid = false;
 		try {
 			const res = await api('/api/auth/login', {
 				method: 'POST',
@@ -19,7 +21,12 @@
 			setToken(res.token);
 			await goto('/');
 		} catch (e) {
-			error = e.message;
+			if (e.status === 401) {
+				// 用户名或密码错误：输入框标红，不显示文字提示
+				invalid = true;
+			} else {
+				error = e.message;
+			}
 		} finally {
 			loading = false;
 		}
@@ -32,11 +39,13 @@
 
 		<label>
 			用户名
-			<input bind:value={username} autocomplete="username" required />
+			<input bind:value={username} class:invalid autocomplete="username" required
+				oninput={() => (invalid = false)} />
 		</label>
 		<label>
 			密码
-			<input bind:value={password} type="password" autocomplete="current-password" required />
+			<input bind:value={password} type="password" class:invalid autocomplete="current-password" required
+				oninput={() => (invalid = false)} />
 		</label>
 
 		{#if error}<p class="error">{error}</p>{/if}
@@ -67,6 +76,7 @@
 	h1 { font-size: 1.4rem; margin: 0; }
 	label { display: flex; flex-direction: column; gap: 0.3rem; font-size: 0.9rem; }
 	input { padding: 0.5rem; border: 1px solid #ccc; border-radius: 4px; }
+	input.invalid { border-color: #e74c3c; box-shadow: 0 0 0 2px rgb(231 76 60 / 0.15); }
 	button { padding: 0.6rem; border: none; border-radius: 4px; background: #1677ff; color: #fff; cursor: pointer; }
 	button:disabled { background: #91caff; }
 	.error { color: #c0392b; margin: 0; font-size: 0.85rem; }

@@ -25,12 +25,17 @@ export async function api(path, options = {}) {
 
 	if (res.status === 401) {
 		clearToken();
+		const body = await res.json().catch(() => ({}));
 		if (!location.pathname.startsWith('/login')) location.href = '/login';
-		throw new Error('登录已过期，请重新登录');
+		const err = new Error(body.error || '登录已过期，请重新登录');
+		err.status = 401;
+		throw err;
 	}
 	if (!res.ok) {
 		const body = await res.json().catch(() => ({}));
-		throw new Error(body.error || `HTTP ${res.status}`);
+		const err = new Error(body.error || `HTTP ${res.status}`);
+		err.status = res.status;
+		throw err;
 	}
 	return res.status === 204 ? null : res.json();
 }
