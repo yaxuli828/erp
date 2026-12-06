@@ -84,7 +84,15 @@
 	const hasRows = $derived(rows.length > 0);
 </script>
 
-<div class="table-card">
+<div class="table-card" class:with-gear={gearOk}>
+	{#if gearOk}
+		<button class="gear-btn" title="列设置" onclick={() => (showCols = true)} aria-label="列设置">
+			<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+				<circle cx="12" cy="12" r="3" />
+				<path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+			</svg>
+		</button>
+	{/if}
 	<table>
 		<thead>
 			<tr>
@@ -93,16 +101,6 @@
 					<th>{col.label}</th>
 				{/each}
 				{#if opsCol && hasRows}<th>操作</th>{/if}
-				{#if gearOk}
-					<th class="gear-th">
-						<button class="gear-btn" title="列设置" onclick={() => (showCols = true)} aria-label="列设置">
-							<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-								<circle cx="12" cy="12" r="3" />
-								<path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-							</svg>
-						</button>
-					</th>
-				{/if}
 			</tr>
 		</thead>
 		<tbody>
@@ -119,7 +117,7 @@
 					</tr>
 				{/each}
 			{:else}
-				<tr><td colspan={configCols.length + (opsCol ? 1 : 0) + (showIndex ? 1 : 0) + (gearOk ? 1 : 0)} class="muted">{emptyText}</td></tr>
+				<tr><td colspan={configCols.length + (opsCol ? 1 : 0) + (showIndex ? 1 : 0)} class="muted">{emptyText}</td></tr>
 			{/if}
 		</tbody>
 	</table>
@@ -156,16 +154,16 @@
 {/if}
 
 <style>
-	.table-card { background: #fff; border-radius: 8px; box-shadow: 0 1px 4px rgb(0 0 0 / 0.06); overflow-x: auto; }
+	.table-card { background: #fff; border-radius: 8px; box-shadow: 0 1px 4px rgb(0 0 0 / 0.06); overflow-x: auto; position: relative; }
+	.with-gear thead th:last-child { padding-right: 2.4rem; }
+	.gear-btn { position: absolute; top: 0.55rem; right: 0.6rem; background: #f5f7fa; border: none; padding: 2px; cursor: pointer; color: #999; display: inline-flex; z-index: 2; }
+	.gear-btn:hover { color: #1677ff; }
 	table { border-collapse: separate; border-spacing: 0; width: 100%; }
 	th { background: #f5f7fa; color: #666; font-size: 0.85rem; font-weight: 600; text-align: left; padding: 0.65rem 0.9rem; white-space: nowrap; }
 	td { padding: 0.65rem 0.9rem; border-bottom: 1px solid #f0f0f0; font-size: 0.9rem; white-space: nowrap; }
 	tbody tr:last-child td { border-bottom: none; }
 	tbody tr:nth-child(even) td { background: #fafafa; }
 	tbody tr:hover td { background: #f0f7ff; }
-	.gear-th { width: 40px; text-align: center; }
-	.gear-btn { background: none; border: none; padding: 2px; cursor: pointer; color: #999; display: inline-flex; }
-	.gear-btn:hover { color: #1677ff; }
 	.ops { white-space: nowrap; }
 	.ops :global(button) { padding: 0.25rem 0.7rem; font-size: 0.85rem; background: #fff; border: 1px solid #d9d9d9; border-radius: 4px; color: #1677ff; cursor: pointer; margin-right: 0.3rem; }
 	.ops :global(button.danger) { color: #c0392b; }
