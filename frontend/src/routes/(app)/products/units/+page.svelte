@@ -3,7 +3,7 @@
 	import { api } from '$lib/api';
 	import { session } from '$lib/session.svelte.js';
 	import DataTable from '$lib/DataTable.svelte';
-	import { parseUnitFile, downloadUnitTemplate } from '$lib/unitsImport.js';
+	import { parseUnitFile, downloadUnitTemplate, downloadProblemFile } from '$lib/unitsImport.js';
 
 	let list = $state([]);
 	let query = $state('');
@@ -24,6 +24,7 @@
 	let importItems = $state([]);
 	let importErrors = $state([]);
 	let importWarnings = $state([]);
+	let importProblems = $state([]);
 
 	// 列定义：perm 为列级数据权限码；ops 为固定操作列
 	const COLUMNS = [
@@ -124,16 +125,26 @@
 		importFileName = file.name;
 		try {
 			const existing = new Set(list.map((u) => u.name));
-			const { items, errors, warnings } = await parseUnitFile(file, existing);
+			const { items, errors, warnings, problems } = await parseUnitFile(file, existing);
 			importItems = items;
 			importErrors = errors;
 			importWarnings = warnings;
+			importProblems = problems;
 		} catch (e) {
 			showToast('文件解析失败：' + (e.message || e));
 			importItems = [];
 			importErrors = [];
 			importWarnings = [];
+			importProblems = [];
 		}
+	}
+
+	function resetImportFile() {
+		importFileName = '';
+		importItems = [];
+		importErrors = [];
+		importWarnings = [];
+		importProblems = [];
 	}
 
 	function onDrop(e) {
@@ -156,6 +167,7 @@
 			importItems = [];
 			importErrors = [];
 			importWarnings = [];
+			importProblems = [];
 			await load();
 		} catch (e) {
 			showToast(e.message);
@@ -252,7 +264,7 @@
 
 {#if showImport}
 	<div class="overlay" onclick={() => (showImport = false)}>
-		<div class="modal" role="dialog" aria-modal="true" onclick={(e) => e.stopPropagation()}>
+		<div class="modal import-modal" role="dialog" aria-modal="true" onclick={(e) => e.stopPropagation()}>
 			<div class="modal-head">
 				<h2>单位导入</h2>
 				<button type="button" class="modal-close" onclick={() => (showImport = false)} aria-label="关闭" title="关闭">
@@ -261,47 +273,59 @@
 					</svg>
 				</button>
 			</div>
+
 			<div
 				class="dropzone"
 				class:drag={importDrag}
+				onclick={() => document.querySelector('.dropzone input[type=file]')?.click()}
 				ondragover={(e) => { e.preventDefault(); importDrag = true; }}
 				ondragleave={() => (importDrag = false)}
 				ondrop={onDrop}
 			>
 				{#if importFileName}
 					<p class="muted">已选择：{importFileName}</p>
-					<button type="button" onclick={() => { importFileName = ''; importItems = []; importErrors = []; importWarnings = []; }}>重选文件</button>
+					<button type="button" onclick={(e) => { e.stopPropagation(); resetImportFile(); }}>重选文件</button>
 				{:else}
 					<p>拖拽 Excel 文件到此处</p>
-					<p class="muted">或点击选择文件（.xlsx / .xls / .csv，首行表头：名称、别名）</p>
-					<button type="button" class="tpl-btn" onclick={downloadUnitTemplate}>下载导入模板</button>
+					<p class="muted">支持 .xlsx / .xls / .csv，首行表头：名称、别名</p>
+					<button type="button" onclick={(e) => { e.stopPropagation(); document.querySelector('.dropzone input[type=file]')?.click(); }}>选择文件</button>
 				{/if}
 				<input type="file" accept=".xlsx,.xls,.csv" style="display:none"
 					onchange={(e) => handleImportFile(e.target.files?.[0])} />
 			</div>
-			{#if !importFileName}
-				<div class="actions" style="justify-content: center;">
-					<button type="button" onclick={() => {
-						const inp = document.querySelector('.dropzone input[type=file]');
-						if (inp) inp.click();
-					}}>选择文件</button>
-				</div>
-			{/if}
+
+			<div class="tpl-row">
+				<button type="button" class="tpl-btn" onclick={downloadUnitTemplate}>下载导入模板</button>
+			</div>
+
 			{#if importFileName}
 				<div class="import-preview">
-					<p class="cb-title">预览（{importItems.length} 条可导入）</p>
-					{#each importItems.slice(0, 5) as it (it.name)}
+					<span class="cb-title">预览（{importItems.length} 条可导入）</span>
+					{#each importItems.slice(0, 8) as it (it.name)}
 						<span class="tag">{it.name}{it.alias ? ' / ' + it.alias : ''}</span>
 					{/each}
-					{#if importItems.length > 5}<span class="muted">… 共 {importItems.length} 条</span>{/if}
-					{#if importErrors.length}
-						<p class="error" style="margin-top: 0.5rem;">{importErrors.join('；')}</p>
+					{#if importItems.length > 8}<span class="muted">… 共 {importItems.length} 条</span>{/if}
+				</div>
+
+				<div class="import-log">
+					<span class="cb-title">校验结果</span>
+					{#if !importErrors.length && !importWarnings.length}
+						<p class="muted">未发现问题</p>
 					{/if}
-					{#if importWarnings.length}
-						<p class="warn" style="margin-top: 0.4rem;">{importWarnings.join('；')}</p>
+					{#each importErrors as er (er)}
+						<p class="error">{er}</p>
+					{/each}
+					{#each importWarnings as wr (wr)}
+						<p class="warn">{wr}</p>
+					{/each}
+					{#if importProblems.length}
+						<button type="button" class="tpl-btn" onclick={() => downloadProblemFile(importProblems)}>
+							下载问题商品 Excel（含失败原因，修改后可再次导入）
+						</button>
 					{/if}
 				</div>
 			{/if}
+
 			<div class="actions import-actions">
 				<button type="button" onclick={() => (showImport = false)}>关闭</button>
 				<button type="button" class="primary" disabled={importing || !importItems.length} onclick={confirmImport}>
@@ -365,7 +389,11 @@
 	.dropzone.drag { border-color: #1677ff; background: #f0f7ff; }
 	.dropzone p { margin: 0.2rem 0; font-size: 0.9rem; }
 	.dropzone button { margin-top: 0.5rem; padding: 0.3rem 0.8rem; border: 1px solid #ccc; border-radius: 4px; background: #fff; cursor: pointer; }
+	.import-modal { width: 640px; max-width: 94vw; max-height: 86vh; display: flex; flex-direction: column; }
 	.import-preview { margin-top: 0.8rem; }
+	.import-log { margin-top: 0.8rem; border-top: 1px solid #f0f0f0; padding-top: 0.6rem; overflow-y: auto; max-height: 32vh; }
+	.import-log p { margin: 0.15rem 0; font-size: 0.85rem; }
+	.tpl-row { margin-top: 0.6rem; text-align: center; }
 	.warn { color: #d46b08; font-size: 0.85rem; }
 	.import-actions { margin-top: 1rem; }
 	.toast { position: fixed; top: 24px; left: 50%; transform: translateX(-50%); background: rgb(0 0 0 / 0.75); color: #fff; padding: 0.5rem 1.2rem; border-radius: 4px; font-size: 0.9rem; z-index: 100; }
