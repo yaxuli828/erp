@@ -63,6 +63,17 @@ async fn register(
     .await?
     .last_insert_id() as i64;
 
+    // 首个用户绑定 admin 角色
+    if let Some(rid) = sqlx::query_as::<_, (i64,)>("SELECT id FROM roles WHERE code = 'admin'")
+        .fetch_optional(&state.db)
+        .await?
+    {
+        sqlx::query("INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)")
+            .bind(id)
+            .bind(rid.0)
+            .execute(&state.db)
+            .await?;
+    }
     let token = issue_token(id, &username, "admin")?;
     Ok(Json(LoginResponse {
         token,
@@ -71,6 +82,9 @@ async fn register(
             username,
             display_name: payload.display_name.unwrap_or_default(),
             role: "admin".to_string(),
+            roles: vec!["admin".to_string()],
+            permissions: vec![],
+            is_admin: true,
         },
     }))
 }
@@ -101,15 +115,22 @@ pub struct UserInfo {
     pub username: String,
     pub display_name: String,
     pub role: String,
+    pub roles: Vec<String>,
+    pub permissions: Vec<String>,
+    pub is_admin: bool,
 }
 
 impl From<UserRow> for UserInfo {
     fn from(r: UserRow) -> Self {
+        let is_admin = r.role == "admin";
         UserInfo {
             id: r.id,
             username: r.username,
             display_name: r.display_name,
             role: r.role,
+            roles: vec![],
+            permissions: vec![],
+            is_admin,
         }
     }
 }
@@ -142,10 +163,22 @@ async fn login(
     }
 
     let token = issue_token(row.id, &row.username, &row.role)?;
-    Ok(Json(LoginResponse {
-        token,
-        user: row.into(),
-    }))
+    let (is_admin, perms) = crate::routes::rbac::load_user_perms(&state.db, row.id).await?;
+    let role_codes: Vec<(String,)> =
+        sqlx::query_as("SELECT r.code FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = ?")
+            .bind(row.id)
+            .fetch_all(&state.db)
+            .await?;
+    let info = crate::routes::auth::UserInfo {
+        id: row.id,
+        username: row.username,
+        display_name: row.display_name,
+        role: row.role,
+        roles: role_codes.into_iter().map(|r| r.0).collect(),
+        permissions: perms,
+        is_admin,
+    };
+    Ok(Json(LoginResponse { token, user: info }))
 }
 
 /// GET /api/auth/me —— 当前登录用户信息
@@ -156,5 +189,19 @@ async fn me(auth: AuthUser, State(state): State<AppState>) -> AppResult<Json<Use
             .fetch_optional(&state.db)
             .await?;
     let row = row.ok_or_else(|| AppError::Unauthorized("用户不存在".into()))?;
-    Ok(Json(row.into()))
+    let (is_admin, perms) = crate::routes::rbac::load_user_perms(&state.db, row.id).await?;
+    let role_codes: Vec<(String,)> =
+        sqlx::query_as("SELECT r.code FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = ?")
+            .bind(row.id)
+            .fetch_all(&state.db)
+            .await?;
+    Ok(Json(crate::routes::auth::UserInfo {
+        id: row.id,
+        username: row.username,
+        display_name: row.display_name,
+        role: row.role,
+        roles: role_codes.into_iter().map(|r| r.0).collect(),
+        permissions: perms,
+        is_admin,
+    }))
 }

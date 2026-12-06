@@ -5,20 +5,22 @@ use serde::{Deserialize, Serialize};
 
 use crate::auth::{hash_password, AuthUser};
 use crate::error::{AppError, AppResult};
+use crate::routes::rbac::{has_perm, require_perm};
 use crate::AppState;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/", get(list).post(create))
-        .route("/{id}", axum::routing::put(update))
+        .route("/{id}", axum::routing::put(update).delete(remove))
 }
 
-#[derive(Debug, sqlx::FromRow, Serialize)]
-pub struct UserRow {
+#[derive(Debug, Serialize)]
+pub struct UserOut {
     pub id: i64,
     pub username: String,
     pub display_name: String,
     pub role: String,
+    pub roles: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -28,7 +30,7 @@ pub struct CreateUser {
     #[serde(default)]
     pub display_name: Option<String>,
     #[serde(default)]
-    pub role: Option<String>,
+    pub role_ids: Vec<i64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -36,40 +38,68 @@ pub struct UpdateUser {
     #[serde(default)]
     pub display_name: Option<String>,
     #[serde(default)]
-    pub role: Option<String>,
-    #[serde(default)]
     pub password: Option<String>,
+    #[serde(default)]
+    pub role_ids: Option<Vec<i64>>,
 }
 
-fn valid_role(role: &str) -> bool {
-    role == "admin" || role == "operator"
-}
-
-/// GET /api/users —— 用户列表（管理员）
-async fn list(auth: AuthUser, State(state): State<AppState>) -> AppResult<Json<Vec<UserRow>>> {
-    auth.require_admin()?;
-    let rows = sqlx::query_as::<_, UserRow>(
-        "SELECT id, username, display_name, role FROM users ORDER BY id",
+/// 查询用户的角色编码列表
+async fn user_role_codes(state: &AppState, user_id: i64) -> AppResult<Vec<String>> {
+    let rows: Vec<(String,)> = sqlx::query_as(
+        "SELECT r.code FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = ?",
     )
+    .bind(user_id)
     .fetch_all(&state.db)
     .await?;
-    Ok(Json(rows))
+    Ok(rows.into_iter().map(|r| r.0).collect())
 }
 
-/// POST /api/users —— 创建用户（管理员）
+async fn to_out(state: &AppState, id: i64) -> AppResult<UserOut> {
+    let row: (i64, String, String, String) =
+        sqlx::query_as("SELECT id, username, display_name, role FROM users WHERE id = ?")
+            .bind(id)
+            .fetch_optional(&state.db)
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("用户 {id} 不存在")))?;
+    Ok(UserOut {
+        id: row.0,
+        username: row.1,
+        display_name: row.2,
+        role: row.3,
+        roles: user_role_codes(state, id).await?,
+    })
+}
+
+/// GET /api/users —— 用户列表（需权限管理菜单权限）
+async fn list(auth: AuthUser, State(state): State<AppState>) -> AppResult<Json<Vec<UserOut>>> {
+    require_perm(&auth, &state.db, "menu:permission").await?;
+    let rows: Vec<(i64, String, String, String)> =
+        sqlx::query_as("SELECT id, username, display_name, role FROM users ORDER BY id")
+            .fetch_all(&state.db)
+            .await?;
+    let mut out = Vec::with_capacity(rows.len());
+    for r in rows {
+        out.push(UserOut {
+            id: r.0,
+            username: r.1,
+            display_name: r.2,
+            role: r.3,
+            roles: user_role_codes(&state, r.0).await?,
+        });
+    }
+    Ok(Json(out))
+}
+
+/// POST /api/users —— 创建用户并分配角色
 async fn create(
     auth: AuthUser,
     State(state): State<AppState>,
     Json(payload): Json<CreateUser>,
-) -> AppResult<Json<UserRow>> {
-    auth.require_admin()?;
+) -> AppResult<Json<UserOut>> {
+    require_perm(&auth, &state.db, "btn:permission:create").await?;
     let username = payload.username.trim().to_string();
     if username.is_empty() || payload.password.len() < 6 {
         return Err(AppError::BadRequest("用户名不能为空，密码至少 6 位".into()));
-    }
-    let role = payload.role.as_deref().unwrap_or("operator").to_string();
-    if !valid_role(&role) {
-        return Err(AppError::BadRequest("role 只能是 admin 或 operator".into()));
     }
 
     let exists: Option<(i64,)> = sqlx::query_as("SELECT id FROM users WHERE username = ?")
@@ -80,53 +110,114 @@ async fn create(
         return Err(AppError::BadRequest(format!("用户名 {username} 已存在")));
     }
 
+    // 校验角色存在
+    let mut role_codes: Vec<String> = Vec::new();
+    for rid in &payload.role_ids {
+        let row: Option<(String,)> = sqlx::query_as("SELECT code FROM roles WHERE id = ?")
+            .bind(rid)
+            .fetch_optional(&state.db)
+            .await?;
+        match row {
+            Some(r) => role_codes.push(r.0),
+            None => return Err(AppError::BadRequest(format!("角色 {rid} 不存在"))),
+        }
+    }
+    let legacy_role = if role_codes.iter().any(|c| c == "admin") {
+        "admin"
+    } else {
+        "operator"
+    };
+
     let hash = hash_password(&payload.password)?;
+    let mut tx = state.db.begin().await?;
     let id = sqlx::query(
         "INSERT INTO users (username, password_hash, display_name, role) VALUES (?, ?, ?, ?)",
     )
     .bind(&username)
     .bind(hash)
     .bind(payload.display_name.as_deref().unwrap_or(""))
-    .bind(&role)
-    .execute(&state.db)
+    .bind(legacy_role)
+    .execute(&mut *tx)
     .await?
     .last_insert_id() as i64;
 
-    get_one(&state, id).await
+    for rid in &payload.role_ids {
+        sqlx::query("INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)")
+            .bind(id)
+            .bind(rid)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+
+    Ok(Json(to_out(&state, id).await?))
 }
 
-/// PUT /api/users/{id} —— 修改显示名/角色/重置密码（管理员）
+/// PUT /api/users/{id} —— 修改显示名/密码/角色分配
 async fn update(
     auth: AuthUser,
     State(state): State<AppState>,
     Path(id): Path<i64>,
     Json(payload): Json<UpdateUser>,
-) -> AppResult<Json<UserRow>> {
-    auth.require_admin()?;
+) -> AppResult<Json<UserOut>> {
+    require_perm(&auth, &state.db, "btn:permission:update").await?;
 
-    let target: UserRow = sqlx::query_as::<_, UserRow>(
-        "SELECT id, username, display_name, role FROM users WHERE id = ?",
-    )
-    .bind(id)
-    .fetch_optional(&state.db)
-    .await?
-    .ok_or_else(|| AppError::NotFound(format!("用户 {id} 不存在")))?;
-
-    // 防止把自己降级导致无人能管理
-    if id == auth.id && payload.role.as_deref().is_some_and(|r| r != "admin") {
-        return Err(AppError::BadRequest("不能取消自己的管理员权限".into()));
+    let target: Option<(i64,)> = sqlx::query_as("SELECT id FROM users WHERE id = ?")
+        .bind(id)
+        .fetch_optional(&state.db)
+        .await?;
+    if target.is_none() {
+        return Err(AppError::NotFound(format!("用户 {id} 不存在")));
     }
 
-    if let Some(role) = payload.role.as_deref() {
-        if !valid_role(role) {
-            return Err(AppError::BadRequest("role 只能是 admin 或 operator".into()));
+    // 防止把自己改成无管理员角色导致无人能管理
+    if let Some(role_ids) = payload.role_ids.as_ref() {
+        if id == auth.id {
+            let mut codes: Vec<String> = Vec::new();
+            for rid in role_ids {
+                if let Some(r) = sqlx::query_as::<_, (String,)>("SELECT code FROM roles WHERE id = ?")
+                    .bind(rid)
+                    .fetch_optional(&state.db)
+                    .await?
+                {
+                    codes.push(r.0);
+                }
+            }
+            if !codes.iter().any(|c| c == "admin") {
+                return Err(AppError::BadRequest("不能取消自己的管理员角色".into()));
+            }
         }
-        sqlx::query("UPDATE users SET role = ? WHERE id = ?")
-            .bind(role)
+        let mut tx = state.db.begin().await?;
+        sqlx::query("DELETE FROM user_roles WHERE user_id = ?")
             .bind(id)
-            .execute(&state.db)
+            .execute(&mut *tx)
             .await?;
+        for rid in role_ids {
+            sqlx::query("INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)")
+                .bind(id)
+                .bind(rid)
+                .execute(&mut *tx)
+                .await?;
+        }
+        // 同步 legacy role 列
+        let has_admin = {
+            let row: Option<(i64,)> = sqlx::query_as(
+                "SELECT ur.id FROM user_roles ur JOIN roles r ON r.id = ur.role_id
+                 WHERE ur.user_id = ? AND r.code = 'admin'",
+            )
+            .bind(id)
+            .fetch_optional(&state.db)
+            .await?;
+            row.is_some()
+        };
+        sqlx::query("UPDATE users SET role = ? WHERE id = ?")
+            .bind(if has_admin { "admin" } else { "operator" })
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
     }
+
     if let Some(name) = payload.display_name.as_deref() {
         sqlx::query("UPDATE users SET display_name = ? WHERE id = ?")
             .bind(name)
@@ -146,17 +237,37 @@ async fn update(
             .await?;
     }
 
-    let _ = target;
-    get_one(&state, id).await
+    Ok(Json(to_out(&state, id).await?))
 }
 
-async fn get_one(state: &AppState, id: i64) -> AppResult<Json<UserRow>> {
-    let row: UserRow = sqlx::query_as::<_, UserRow>(
-        "SELECT id, username, display_name, role FROM users WHERE id = ?",
-    )
-    .bind(id)
-    .fetch_optional(&state.db)
-    .await?
-    .ok_or_else(|| AppError::NotFound(format!("用户 {id} 不存在")))?;
-    Ok(Json(row))
+/// DELETE /api/users/{id} —— 删除用户（不能删自己）
+async fn remove(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> AppResult<axum::http::StatusCode> {
+    require_perm(&auth, &state.db, "btn:permission:delete").await?;
+    if id == auth.id {
+        return Err(AppError::BadRequest("不能删除自己".into()));
+    }
+    let mut tx = state.db.begin().await?;
+    sqlx::query("DELETE FROM user_roles WHERE user_id = ?")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    let result = sqlx::query("DELETE FROM users WHERE id = ?")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    if result.rows_affected() == 0 {
+        return Err(AppError::NotFound(format!("用户 {id} 不存在")));
+    }
+    tx.commit().await?;
+    Ok(axum::http::StatusCode::NO_CONTENT)
+}
+
+/// 供其他模块复用：判断权限（保留导出）
+#[allow(dead_code)]
+pub async fn user_has_perm(db: &sqlx::mysql::MySqlPool, user_id: i64, code: &str) -> AppResult<bool> {
+    has_perm(db, user_id, code).await
 }

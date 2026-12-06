@@ -54,34 +54,41 @@ pub fn routes() -> Router<AppState> {
 
 /// GET /api/units?type= —— 单位列表（可按 计重/计数 筛选）
 async fn list(
-    _auth: AuthUser,
+    auth: AuthUser,
     State(state): State<AppState>,
     Query(f): Query<Filter>,
 ) -> AppResult<Json<Vec<Unit>>> {
-    let rows = match f.r#type.as_deref().filter(|t| !t.is_empty()) {
-        Some(t) => {
-            sqlx::query_as::<_, Unit>(
-                "SELECT id, name, unit_type, base_rate, source, alias, created_by, updated_by,
-                DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%s') AS created_at,
-                DATE_FORMAT(updated_at, '%Y-%m-%dT%H:%i:%s') AS updated_at
-         FROM units
-                 WHERE unit_type = ? ORDER BY id",
-            )
-            .bind(t)
-            .fetch_all(&state.db)
-            .await?
-        }
-        None => {
-            sqlx::query_as::<_, Unit>(
-                "SELECT id, name, unit_type, base_rate, source, alias, created_by, updated_by,
-                DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%s') AS created_at,
-                DATE_FORMAT(updated_at, '%Y-%m-%dT%H:%i:%s') AS updated_at
-         FROM units ORDER BY id",
-            )
-            .fetch_all(&state.db)
-            .await?
-        }
+    // 数据权限：all=全部 / own=仅本人创建 / none=不可见
+    let scope = crate::routes::rbac::units_scope(&state.db, auth.id).await?;
+    if scope == "none" {
+        return Ok(Json(vec![]));
+    }
+    let mut clauses: Vec<&str> = Vec::new();
+    let mut binds: Vec<String> = Vec::new();
+    if let Some(t) = f.r#type.as_deref().filter(|t| !t.is_empty()) {
+        clauses.push("unit_type = ?");
+        binds.push(t.to_string());
+    }
+    if scope == "own" {
+        clauses.push("created_by = ?");
+        binds.push(auth.username.clone());
+    }
+    let where_sql = if clauses.is_empty() {
+        String::new()
+    } else {
+        format!("WHERE {}", clauses.join(" AND "))
     };
+    let sql = format!(
+        "SELECT id, name, unit_type, base_rate, source, alias, created_by, updated_by,
+                DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%s') AS created_at,
+                DATE_FORMAT(updated_at, '%Y-%m-%dT%H:%i:%s') AS updated_at
+         FROM units {where_sql} ORDER BY id"
+    );
+    let mut q = sqlx::query_as::<_, Unit>(&sql);
+    for b in &binds {
+        q = q.bind(b);
+    }
+    let rows = q.fetch_all(&state.db).await?;
     Ok(Json(rows))
 }
 
@@ -91,6 +98,7 @@ async fn create(
     State(state): State<AppState>,
     Json(p): Json<UnitInput>,
 ) -> AppResult<Json<Unit>> {
+    crate::routes::rbac::require_perm(&auth, &state.db, "btn:units:create").await?;
     if p.unit_type.as_deref().is_some_and(|t| t != "count") {
         return Err(AppError::BadRequest("计重单位由系统内置，不可新增".into()));
     }
@@ -128,6 +136,7 @@ async fn update(
     Path(id): Path<i64>,
     Json(p): Json<UnitInput>,
 ) -> AppResult<Json<Unit>> {
+    crate::routes::rbac::require_perm(&auth, &state.db, "btn:units:update").await?;
     let row: Unit = fetch_one(&state, id).await?;
     if row.source == "system" {
         return Err(AppError::Forbidden("系统内置单位不可修改".into()));
@@ -149,10 +158,11 @@ async fn update(
 
 /// DELETE /api/units/{id} —— 系统内置单位不可删除
 async fn remove(
-    _auth: AuthUser,
+    auth: AuthUser,
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> AppResult<axum::http::StatusCode> {
+    crate::routes::rbac::require_perm(&auth, &state.db, "btn:units:delete").await?;
     let row: Unit = fetch_one(&state, id).await?;
     if row.source == "system" {
         return Err(AppError::Forbidden("系统内置单位不可删除".into()));

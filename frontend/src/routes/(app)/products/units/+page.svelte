@@ -1,6 +1,7 @@
 <script>
 	import { goto } from '$app/navigation';
 	import { api } from '$lib/api';
+	import { session } from '$lib/session.svelte.js';
 
 	let list = $state([]);
 	let query = $state('');
@@ -185,7 +186,9 @@
 			</svg>
 		</button>
 	</div>
-	<button class="primary" onclick={startCreate}>新增单位</button>
+	{#if session.can('btn:units:create')}
+		<button class="primary" onclick={startCreate}>新增单位</button>
+	{/if}
 </div>
 
 {#if toast}

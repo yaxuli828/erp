@@ -3,6 +3,7 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { api, clearToken, getToken } from '$lib/api';
+	import { session } from '$lib/session.svelte.js';
 
 	let user = $state(null);
 	let ready = $state(false);
@@ -14,6 +15,7 @@
 		}
 		try {
 			user = await api('/api/auth/me');
+			session.setMe(user);
 			ready = true;
 		} catch {
 			await goto('/login');
@@ -22,6 +24,7 @@
 
 	function logout() {
 		clearToken();
+		session.clear();
 		goto('/login');
 	}
 </script>
@@ -29,15 +32,21 @@
 {#if ready}
 	<nav>
 		<span class="brand">ERP 系统</span>
-		<a href="/" class:active={page.url.pathname === '/'}>仪表盘</a>
-		<div class="menu" class:active={page.url.pathname.startsWith('/products')}>
-			<span>商品主数据</span>
-			<div class="dropdown">
-				<a href="/products/units" class:active={page.url.pathname === '/products/units'}>单位维护</a>
+		{#if session.can('menu:dashboard')}
+			<a href="/" class:active={page.url.pathname === '/'}>仪表盘</a>
+		{/if}
+		{#if session.can('menu:products') || session.can('menu:units')}
+			<div class="menu" class:active={page.url.pathname.startsWith('/products')}>
+				<span>商品主数据</span>
+				<div class="dropdown">
+					{#if session.can('menu:units')}
+						<a href="/products/units" class:active={page.url.pathname === '/products/units'}>单位维护</a>
+					{/if}
+				</div>
 			</div>
-		</div>
-		{#if user.role === 'admin'}
-			<a href="/users" class:active={page.url.pathname === '/users'}>用户管理</a>
+		{/if}
+		{#if session.can('menu:permission')}
+			<a href="/users" class:active={page.url.pathname === '/users'}>权限管理</a>
 		{/if}
 		<span class="spacer"></span>
 		<span class="who">{user.display_name || user.username}（{user.role === 'admin' ? '管理员' : '操作员'}）</span>

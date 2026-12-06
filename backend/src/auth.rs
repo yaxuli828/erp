@@ -60,23 +60,7 @@ pub fn decode_token(token: &str) -> Result<Claims, AppError> {
 #[derive(Clone)]
 pub struct AuthUser {
     pub id: i64,
-    #[allow(dead_code)]
     pub username: String,
-    pub role: String,
-}
-
-impl AuthUser {
-    pub fn is_admin(&self) -> bool {
-        self.role == "admin"
-    }
-
-    pub fn require_admin(&self) -> Result<(), AppError> {
-        if self.is_admin() {
-            Ok(())
-        } else {
-            Err(AppError::Forbidden("需要管理员权限".into()))
-        }
-    }
 }
 
 impl<S> FromRequestParts<S> for AuthUser
@@ -98,7 +82,6 @@ where
         Ok(AuthUser {
             id: claims.sub,
             username: claims.username,
-            role: claims.role,
         })
     }
 }
