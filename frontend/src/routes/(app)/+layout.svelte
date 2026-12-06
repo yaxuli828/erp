@@ -30,7 +30,12 @@
 	<nav>
 		<span class="brand">ERP 系统</span>
 		<a href="/" class:active={page.url.pathname === '/'}>仪表盘</a>
-		<a href="/products/units" class:active={page.url.pathname === '/products/units'}>单位维护</a>
+		<div class="menu" class:active={page.url.pathname.startsWith('/products')}>
+			<span>商品主数据</span>
+			<div class="dropdown">
+				<a href="/products/units" class:active={page.url.pathname === '/products/units'}>单位维护</a>
+			</div>
+		</div>
 		{#if user.role === 'admin'}
 			<a href="/users" class:active={page.url.pathname === '/users'}>用户管理</a>
 		{/if}
@@ -58,6 +63,16 @@
 	.brand { font-weight: 700; margin-right: 0.5rem; align-self: center; }
 	nav a { color: #ffffffb3; text-decoration: none; padding: 0.8rem 0.8rem; border-radius: 0; display: flex; align-items: center; }
 	nav a:hover, nav a.active { background: rgb(255 255 255 / 0.1); color: #fff; }
+	.menu { position: relative; display: flex; }
+	.menu > span { color: #ffffffb3; padding: 0.8rem; display: flex; align-items: center; cursor: default; }
+	.menu:hover > span, .menu.active > span { background: rgb(255 255 255 / 0.1); color: #fff; }
+	.dropdown { display: none; position: absolute; top: 100%; left: 0; min-width: 110px; background: #002140; border-radius: 4px; box-shadow: 0 2px 8px rgb(0 0 0 / 0.3); padding: 0.3rem 0; z-index: 10; }
+	.menu:hover .dropdown { display: block; }
+	/* 透明桥接区：填充下拉与主菜单之间的间隙，保持悬停连续 */
+	.menu::after { content: ''; position: absolute; top: 100%; left: 0; width: 100%; height: 2px; }
+	.dropdown { top: calc(100% + 2px); }
+	.dropdown a { display: block; padding: 0.4rem 0.9rem; }
+	.dropdown a:hover, .dropdown a.active { background: rgb(255 255 255 / 0.1); color: #fff; }
 	.spacer { flex: 1; }
 	.who { font-size: 0.85rem; color: #ffffffb3; align-self: center; }
 	nav button { border: 1px solid #ffffff59; background: transparent; color: #fff; border-radius: 4px; padding: 0.25rem 0.7rem; cursor: pointer; align-self: center; }
