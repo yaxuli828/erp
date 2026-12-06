@@ -95,13 +95,13 @@
 </div>
 
 <style>
-	.layout { display: flex; gap: 1rem; align-items: stretch; }
-	.tree { width: 140px; flex-shrink: 0; border-right: 1px solid #eee; padding-right: 0.8rem; }
+	.layout { display: flex; gap: 1rem; align-items: stretch; flex: 1; min-height: 0; }
+	.tree { width: 140px; flex-shrink: 0; border-right: 1px solid #eee; padding-right: 0.8rem; overflow-y: auto; overflow-x: hidden; }
 	.tree .node { display: block; width: 100%; text-align: left; padding: 0.35rem 0.5rem; border: none; background: none; border-radius: 4px; font-size: 0.85rem; color: #333; cursor: pointer; }
 	.tree .node:hover { background: #f0f7ff; }
 	.tree .node.on { background: #1677ff; color: #fff; }
 	.tree .node.sub { margin-left: 0.9rem; }
-	.blocks { flex: 1; display: flex; flex-direction: column; gap: 0.7rem; max-height: 46vh; overflow-y: auto; padding-right: 0.2rem; }
+	.blocks { flex: 1; display: flex; flex-direction: column; gap: 0.7rem; overflow-y: auto; padding-right: 0.2rem; }
 	.cb-title { display: block; font-size: 0.85rem; color: #333; font-weight: 600; margin-bottom: 0.4rem; }
 	.cb { display: flex; flex-direction: row; align-items: center; gap: 0.4rem; font-size: 0.85rem; color: #333; margin-bottom: 0.3rem; cursor: pointer; }
 	.cb input { padding: 0; }

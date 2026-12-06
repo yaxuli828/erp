@@ -381,7 +381,10 @@
 	.overlay { position: fixed; inset: 0; background: rgb(0 0 0 / 0.35); display: flex; align-items: center; justify-content: center; z-index: 50; }
 	.modal { background: #fff; border-radius: 8px; padding: 1.2rem 1.4rem; width: 360px; max-width: 92vw; max-height: 80vh; overflow-y: auto; box-shadow: 0 4px 20px rgb(0 0 0 / 0.18); }
 	.modal.wide { width: 480px; }
-	.modal.xwide { width: 760px; }
+	.modal.xwide { width: 760px; height: 600px; max-width: 92vw; max-height: 88vh; display: flex; flex-direction: column; }
+	.modal.xwide h2 { flex-shrink: 0; }
+	.modal.xwide form { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+	.modal.xwide .actions { flex-shrink: 0; }
 	.row3 { display: flex; gap: 0.6rem; }
 	.row3 label { flex: 1; margin-bottom: 0.8rem; }
 	.modal h2 { font-size: 1rem; margin: 0 0 0.9rem; }
