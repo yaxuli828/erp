@@ -8,8 +8,7 @@
 	let loading = $state(false);
 	let invalid = $state(false);
 
-	async function submit(e) {
-		e.preventDefault();
+	async function submit() {
 		loading = true;
 		error = '';
 		invalid = false;
@@ -35,7 +34,7 @@
 </script>
 
 <div class="wrap">
-	<form class="card" class:shake={invalid} onsubmit={submit}>
+	<form class="card" class:shake={invalid} onsubmit={(e) => { e.preventDefault(); submit(); }}>
 		<h1>ERP 系统</h1>
 
 		<label>
@@ -51,7 +50,7 @@
 
 		{#if error}<p class="error">{error}</p>{/if}
 
-		<button disabled={loading}>{loading ? '登录中…' : '登 录'}</button>
+		<button type="button" disabled={loading} onclick={() => submit()}>{loading ? '登录中…' : '登 录'}</button>
 	</form>
 </div>
 
