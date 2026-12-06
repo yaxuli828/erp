@@ -1,0 +1,9 @@
+{
+	"name": "erp-dev-api",
+	"version": "0.1.0",
+	"private": true,
+	"dependencies": {
+		"bcryptjs": "^2.4.3",
+		"mysql2": "^3.9.7"
+	}
+}
