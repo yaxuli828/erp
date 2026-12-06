@@ -55,26 +55,26 @@
 <style>
 	nav {
 		display: flex;
-		align-items: center;
-		gap: 1rem;
-		padding: 0.6rem 1.2rem;
+		align-items: stretch;
+		gap: 0.2rem;
+		padding: 0 1.2rem;
 		background: #001529;
 		color: #fff;
 		font-family: system-ui, sans-serif;
 	}
-	.brand { font-weight: 700; margin-right: 0.5rem; }
-	nav a { color: #ffffffb3; text-decoration: none; padding: 0.3rem 0.6rem; border-radius: 4px; }
+	.brand { font-weight: 700; margin-right: 0.5rem; align-self: center; }
+	nav a { color: #ffffffb3; text-decoration: none; padding: 0.8rem 0.8rem; border-radius: 0; display: flex; align-items: center; }
 	nav a:hover, nav a.active { background: rgb(255 255 255 / 0.1); color: #fff; }
-	.menu { position: relative; }
-	.menu > span { color: #ffffffb3; padding: 0.3rem 0.6rem; border-radius: 4px; display: inline-block; cursor: default; }
+	.menu { position: relative; display: flex; }
+	.menu > span { color: #ffffffb3; padding: 0.8rem; display: flex; align-items: center; cursor: default; }
 	.menu:hover > span, .menu.active > span { background: rgb(255 255 255 / 0.1); color: #fff; }
 	.dropdown { display: none; position: absolute; top: 100%; left: 0; min-width: 110px; background: #002140; border-radius: 4px; box-shadow: 0 2px 8px rgb(0 0 0 / 0.3); padding: 0.3rem 0; z-index: 10; }
 	.menu:hover .dropdown { display: block; }
 	.dropdown a { display: block; padding: 0.4rem 0.9rem; }
 	.dropdown a:hover, .dropdown a.active { background: rgb(255 255 255 / 0.1); color: #fff; }
 	.spacer { flex: 1; }
-	.who { font-size: 0.85rem; color: #ffffffb3; }
-	nav button { border: 1px solid #ffffff59; background: transparent; color: #fff; border-radius: 4px; padding: 0.25rem 0.7rem; cursor: pointer; }
+	.who { font-size: 0.85rem; color: #ffffffb3; align-self: center; }
+	nav button { border: 1px solid #ffffff59; background: transparent; color: #fff; border-radius: 4px; padding: 0.25rem 0.7rem; cursor: pointer; align-self: center; }
 	main { max-width: 860px; margin: 1.5rem auto; padding: 0 1rem; font-family: system-ui, sans-serif; }
 	.loading { padding: 3rem; text-align: center; color: #888; }
 </style>
