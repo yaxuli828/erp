@@ -3,7 +3,6 @@
 	import { api } from '$lib/api';
 
 	let list = $state([]);
-	let weightUnits = $state([]);
 	let filterType = $state('');
 	let error = $state('');
 	let showForm = $state(false);
@@ -11,16 +10,9 @@
 	let saving = $state(false);
 	let form = $state({ name: '', alias: '' });
 
-	// 换算器
-	let convFrom = $state('kg');
-	let convTo = $state('g');
-	let convQty = $state(1);
-	let convResult = $state('');
-
 	async function load() {
 		try {
 			list = await api('/api/units');
-			weightUnits = list.filter((u) => u.unit_type === 'weight');
 		} catch (e) {
 			if (e.status === 401) await goto('/login');
 			else error = e.message;
@@ -65,19 +57,6 @@
 		}
 	}
 
-	async function convert() {
-		convResult = '';
-		error = '';
-		try {
-			const r = await api(
-				`/api/units/convert?from=${encodeURIComponent(convFrom)}&to=${encodeURIComponent(convTo)}&qty=${convQty}`
-			);
-			convResult = `${r.qty} ${r.from} = ${r.result} ${r.to}`;
-		} catch (e) {
-			error = e.message;
-		}
-	}
-
 	load();
 </script>
 
@@ -96,22 +75,6 @@
 	</label>
 	<button class="primary" onclick={startCreate}>新增计数单位</button>
 </div>
-
-<section class="conv card">
-	<h2>计重单位换算（系统内置换算表）</h2>
-	<div class="conv-row">
-		<input type="number" min="0" bind:value={convQty} style="width: 7rem" />
-		<select bind:value={convFrom}>
-			{#each weightUnits as u (u.id)}<option value={u.name}>{u.name}</option>{/each}
-		</select>
-		<span>=</span>
-		<select bind:value={convTo}>
-			{#each weightUnits as u (u.id)}<option value={u.name}>{u.name}</option>{/each}
-		</select>
-		<button onclick={convert}>换算</button>
-		{#if convResult}<strong>{convResult}</strong>{/if}
-	</div>
-</section>
 
 {#if showForm}
 	<form class="card" onsubmit={(e) => { e.preventDefault(); save(); }}>
@@ -158,7 +121,6 @@
 	label.inline { display: flex; align-items: center; gap: 0.4rem; font-size: 0.85rem; color: #666; }
 	.card { background: #fff; border: 1px solid #eee; border-radius: 8px; padding: 1rem; margin-bottom: 1rem; max-width: 560px; }
 	.card h2 { font-size: 1rem; margin: 0 0 0.8rem; }
-	.conv-row { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
 	label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.85rem; color: #666; margin-bottom: 0.6rem; }
 	input, select { padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px; }
 	input:focus, select:focus { outline: none; border-color: #1677ff; }
