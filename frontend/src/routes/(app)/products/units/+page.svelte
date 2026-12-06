@@ -64,19 +64,23 @@
 {#if error}<p class="error">{error}</p>{/if}
 
 <div class="toolbar">
-	<button class="primary" onclick={startCreate}>新增计数单位</button>
+	<button class="primary" onclick={startCreate}>新增单位</button>
 </div>
 
 {#if showForm}
-	<form class="card" onsubmit={(e) => { e.preventDefault(); save(); }}>
-		<h2>{editId ? `编辑计数单位 #${editId}` : '新增计数单位'}</h2>
-		<label>名称 *<input bind:value={form.name} required /></label>
-		<label>别名<input bind:value={form.alias} /></label>
-		<div class="actions">
-			<button type="button" onclick={() => (showForm = false)}>取消</button>
-			<button type="submit" class="primary" disabled={saving}>{saving ? '保存中…' : '保存'}</button>
+	<div class="overlay" onclick={() => (showForm = false)}>
+		<div class="modal" role="dialog" aria-modal="true" onclick={(e) => e.stopPropagation()}>
+			<h2>{editId ? '编辑单位' : '新增单位'}</h2>
+			<form onsubmit={(e) => { e.preventDefault(); save(); }}>
+				<label>名称 *<input bind:value={form.name} required /></label>
+				<label>别名<input bind:value={form.alias} /></label>
+				<div class="actions">
+					<button type="button" onclick={() => (showForm = false)}>取消</button>
+					<button type="submit" class="primary" disabled={saving}>{saving ? '保存中…' : '保存'}</button>
+				</div>
+			</form>
 		</div>
-	</form>
+	</div>
 {/if}
 
 <div class="table-card">
@@ -111,12 +115,13 @@
 <style>
 	h1 { font-size: 1.4rem; }
 	.toolbar { display: flex; gap: 0.8rem; align-items: center; justify-content: flex-end; margin-bottom: 1rem; }
-	.card { background: #fff; border: 1px solid #eee; border-radius: 8px; padding: 1rem; margin-bottom: 1rem; max-width: 560px; }
-	.card h2 { font-size: 1rem; margin: 0 0 0.8rem; }
-	label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.85rem; color: #666; margin-bottom: 0.6rem; }
-	input, select { padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px; }
-	input:focus, select:focus { outline: none; border-color: #1677ff; }
-	.actions { display: flex; gap: 0.5rem; justify-content: flex-end; }
+	.overlay { position: fixed; inset: 0; background: rgb(0 0 0 / 0.35); display: flex; align-items: center; justify-content: center; z-index: 50; }
+	.modal { background: #fff; border-radius: 8px; padding: 1.2rem 1.4rem; width: 360px; max-width: 92vw; box-shadow: 0 4px 20px rgb(0 0 0 / 0.18); }
+	.modal h2 { font-size: 1rem; margin: 0 0 0.9rem; }
+	.modal label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.85rem; color: #666; margin-bottom: 0.6rem; }
+	.modal input { padding: 0.45rem; border: 1px solid #ccc; border-radius: 4px; }
+	.modal input:focus { outline: none; border-color: #1677ff; }
+	.modal .actions { display: flex; gap: 0.5rem; justify-content: flex-end; margin-top: 0.8rem; }
 	button { padding: 0.4rem 0.8rem; border: 1px solid #ccc; border-radius: 4px; background: #f5f5f5; cursor: pointer; }
 	button.primary { background: #1677ff; border-color: #1677ff; color: #fff; }
 	table { border-collapse: separate; border-spacing: 0; width: 100%; }
