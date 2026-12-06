@@ -40,6 +40,17 @@
 		})
 	);
 
+	const PAGE_SIZES = [100, 300, 500, 800];
+	let page = $state(1);
+	let pageSize = $state(100);
+	const totalPages = $derived(Math.max(1, Math.ceil(filteredUsers.length / pageSize)));
+	const paged = $derived(filteredUsers.slice((page - 1) * pageSize, page * pageSize));
+
+	function doSearch() {
+		applied = query;
+		page = 1;
+	}
+
 	function startCreateUser() {
 		userEditId = 0;
 		userForm = { username: '', password: '', display_name: '', role_ids: [] };
@@ -110,9 +121,9 @@
 		<input
 			placeholder="搜索用户名 / 显示名"
 			bind:value={query}
-			onkeydown={(e) => e.key === 'Enter' && (applied = query)}
+			onkeydown={(e) => e.key === 'Enter' && doSearch()}
 		/>
-		<button class="search-btn" onclick={() => (applied = query)} aria-label="搜索" title="搜索">
+		<button class="search-btn" onclick={doSearch} aria-label="搜索" title="搜索">
 			<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
 				<circle cx="11" cy="11" r="7" /><line x1="16.5" y1="16.5" x2="21" y2="21" />
 			</svg>
@@ -132,9 +143,9 @@
 			</tr>
 		</thead>
 		<tbody>
-			{#each filteredUsers as u, i (u.id)}
+			{#each paged as u, i (u.id)}
 				<tr>
-					<td>{i + 1}</td>
+					<td>{(page - 1) * pageSize + i + 1}</td>
 					<td>{u.username}</td>
 					<td>{u.display_name || '-'}</td>
 					<td>
@@ -162,6 +173,18 @@
 	</table>
 </div>
 
+<div class="pager">
+	<label class="per-page">每页显示
+		<select bind:value={pageSize} onchange={() => (page = 1)}>
+			{#each PAGE_SIZES as s (s)}<option value={s}>{s}</option>{/each}
+		</select>
+	</label>
+	<span>共 {filteredUsers.length} 条</span>
+	<button disabled={page <= 1} onclick={() => page--}>上一页</button>
+	<span>第 {page} / {totalPages} 页</span>
+	<button disabled={page >= totalPages} onclick={() => page++}>下一页</button>
+</div>
+
 {#if showUser}
 	<div class="overlay" onclick={() => (showUser = false)}>
 		<div class="modal" role="dialog" aria-modal="true" onclick={(e) => e.stopPropagation()}>
@@ -172,6 +195,7 @@
 				<label>显示名<input bind:value={userForm.display_name} /></label>
 				<div class="cb-group">
 					<span class="cb-title">角色</span>
+					<div class="cb-grid">
 					{#each roles as r (r.id)}
 						<label class="cb">
 							<input type="checkbox" checked={userForm.role_ids.includes(r.id)}
@@ -183,6 +207,7 @@
 							{r.name}
 						</label>
 					{/each}
+					</div>
 				</div>
 				<div class="actions">
 					<button type="button" onclick={() => (showUser = false)}>取消</button>
@@ -226,8 +251,15 @@
 	.modal input:focus { outline: none; border-color: #1677ff; }
 	.modal .actions { display: flex; gap: 0.5rem; justify-content: flex-end; margin-top: 0.8rem; }
 	.cb-group { margin-bottom: 0.8rem; }
+	.cb-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.35rem 0.8rem; }
+	.modal label.cb { flex-direction: row; align-items: center; gap: 0.4rem; margin-bottom: 0; }
+	.cb-grid .cb { margin-bottom: 0; }
 	.cb-title { display: block; font-size: 0.85rem; color: #333; font-weight: 600; margin-bottom: 0.4rem; }
 	.cb { display: flex; flex-direction: row; align-items: center; gap: 0.4rem; font-size: 0.85rem; color: #333; margin-bottom: 0.3rem; cursor: pointer; }
 	.cb input { padding: 0; }
+	.pager { display: flex; align-items: center; gap: 0.8rem; margin-top: 0.8rem; font-size: 0.85rem; color: #666; }
+	.pager select { padding: 0.3rem 0.5rem; border: 1px solid #ccc; border-radius: 4px; }
+	.pager button { padding: 0.3rem 0.7rem; border: 1px solid #d9d9d9; border-radius: 4px; background: #fff; cursor: pointer; }
+	.pager button:disabled { opacity: 0.5; cursor: default; }
 	.toast { position: fixed; top: 24px; left: 50%; transform: translateX(-50%); background: rgb(0 0 0 / 0.75); color: #fff; padding: 0.5rem 1.2rem; border-radius: 4px; font-size: 0.9rem; z-index: 100; }
 </style>

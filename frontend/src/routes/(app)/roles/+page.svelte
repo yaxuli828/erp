@@ -39,6 +39,10 @@
 		}
 	}
 
+	const PAGE_SIZES = [100, 300, 500, 800];
+	let page = $state(1);
+	let pageSize = $state(100);
+
 	const filteredRoles = $derived(
 		roles.filter((r) => {
 			const q = applied.trim();
@@ -46,6 +50,13 @@
 			return r.code.includes(q) || (r.name || '').includes(q);
 		})
 	);
+	const totalPages = $derived(Math.max(1, Math.ceil(filteredRoles.length / pageSize)));
+	const paged = $derived(filteredRoles.slice((page - 1) * pageSize, page * pageSize));
+
+	function doSearch() {
+		applied = query;
+		page = 1;
+	}
 
 	function startCreateRole() {
 		roleEditId = 0;
@@ -153,9 +164,9 @@
 		<input
 			placeholder="搜索编码 / 名称"
 			bind:value={query}
-			onkeydown={(e) => e.key === 'Enter' && (applied = query)}
+			onkeydown={(e) => e.key === 'Enter' && doSearch()}
 		/>
-		<button class="search-btn" onclick={() => (applied = query)} aria-label="搜索" title="搜索">
+		<button class="search-btn" onclick={doSearch} aria-label="搜索" title="搜索">
 			<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
 				<circle cx="11" cy="11" r="7" /><line x1="16.5" y1="16.5" x2="21" y2="21" />
 			</svg>
@@ -175,9 +186,9 @@
 			</tr>
 		</thead>
 		<tbody>
-			{#each filteredRoles as r, i (r.id)}
+			{#each paged as r, i (r.id)}
 				<tr>
-					<td>{i + 1}</td>
+					<td>{(page - 1) * pageSize + i + 1}</td>
 					<td>{r.code}</td>
 					<td>{r.name}</td>
 					<td>{r.remark || '-'}</td>
@@ -204,6 +215,18 @@
 			{/each}
 		</tbody>
 	</table>
+</div>
+
+<div class="pager">
+	<label class="per-page">每页显示
+		<select bind:value={pageSize} onchange={() => (page = 1)}>
+			{#each PAGE_SIZES as s (s)}<option value={s}>{s}</option>{/each}
+		</select>
+	</label>
+	<span>共 {filteredRoles.length} 条</span>
+	<button disabled={page <= 1} onclick={() => page--}>上一页</button>
+	<span>第 {page} / {totalPages} 页</span>
+	<button disabled={page >= totalPages} onclick={() => page++}>下一页</button>
 </div>
 
 {#if showRole}
@@ -282,5 +305,9 @@
 	.modal .actions { display: flex; gap: 0.5rem; justify-content: flex-end; margin-top: 0.8rem; }
 	.row3 { display: flex; gap: 0.6rem; }
 	.row3 label { flex: 1; margin-bottom: 0.8rem; }
+	.pager { display: flex; align-items: center; gap: 0.8rem; margin-top: 0.8rem; font-size: 0.85rem; color: #666; }
+	.pager select { padding: 0.3rem 0.5rem; border: 1px solid #ccc; border-radius: 4px; }
+	.pager button { padding: 0.3rem 0.7rem; border: 1px solid #d9d9d9; border-radius: 4px; background: #fff; cursor: pointer; }
+	.pager button:disabled { opacity: 0.5; cursor: default; }
 	.toast { position: fixed; top: 24px; left: 50%; transform: translateX(-50%); background: rgb(0 0 0 / 0.75); color: #fff; padding: 0.5rem 1.2rem; border-radius: 4px; font-size: 0.9rem; z-index: 100; }
 </style>
