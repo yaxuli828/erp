@@ -8,6 +8,9 @@
 	let toast = $state('');
 	let toastTimer = null;
 	let saving = $state(false);
+	let expanded = $state({});
+
+	const hasKids = (c) => byParent(c.id).length > 0;
 
 	let showCat = $state(false);
 	let catEditId = $state(0);
@@ -75,6 +78,9 @@
 				showToast('分类已创建');
 			}
 			showCat = false;
+			if (!catEditId && catForm.parent_id) {
+				expanded = { ...expanded, [catForm.parent_id]: true };
+			}
 			await load();
 		} catch (e) {
 			showToast(e.message);
@@ -103,6 +109,27 @@
 
 {#snippet node(c)}
 		<div class="tnode" style="padding-left: ${(c.level - 1) * 0.9 + 0.6}rem">
+			{#if hasKids(c)}
+				<button
+					type="button"
+					class="ttoggle"
+					title={expanded[c.id] ? '收起' : '展开'}
+					onclick={(e) => {
+						e.stopPropagation();
+						expanded = { ...expanded, [c.id]: !expanded[c.id] };
+					}}
+				>
+					<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+						<rect x="1" y="1" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.2" />
+						<line x1="4" y1="7" x2="10" y2="7" stroke="currentColor" stroke-width="1.2" />
+						{#if !expanded[c.id]}
+							<line x1="7" y1="4" x2="7" y2="10" stroke="currentColor" stroke-width="1.2" />
+						{/if}
+					</svg>
+				</button>
+			{:else}
+				<span class="tspacer"></span>
+			{/if}
 			<span class="tname">{c.name}</span>
 			<span class="tacts">
 				{#if c.level < 3 && session.can('btn:categories:create')}
@@ -116,9 +143,11 @@
 				{/if}
 			</span>
 		</div>
-		{#each byParent(c.id) as ch (ch.id)}
-			{@render node(ch)}
-		{/each}
+		{#if expanded[c.id]}
+			{#each byParent(c.id) as ch (ch.id)}
+				{@render node(ch)}
+			{/each}
+		{/if}
 	{/snippet}
 
 <h1>分类维护</h1>
@@ -217,6 +246,9 @@
 	.cb-title { font-size: 0.85rem; color: #333; font-weight: 600; }
 	.tree { max-height: 62vh; overflow-y: auto; }
 	.tnode { display: flex; align-items: center; justify-content: space-between; gap: 0.4rem; padding-top: 0.35rem; padding-bottom: 0.35rem; padding-right: 0.4rem; font-size: 0.88rem; color: #333; cursor: pointer; border-radius: 0; }
+	.ttoggle { background: none; border: none; padding: 0; margin-right: 0.35rem; cursor: pointer; color: #666; display: flex; align-items: center; flex-shrink: 0; }
+	.ttoggle:hover { color: #1677ff; }
+	.tspacer { width: 14px; margin-right: 0.35rem; flex-shrink: 0; }
 	.tname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.tacts { display: flex; gap: 0.25rem; flex-shrink: 0; }
 	.tacts button { padding: 0.05rem 0.35rem; font-size: 0.75rem; border: 1px solid #d9d9d9; border-radius: 3px; background: #fff; color: #1677ff; cursor: pointer; }
