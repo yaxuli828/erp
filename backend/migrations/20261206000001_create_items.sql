@@ -1,6 +1,6 @@
 -- 初始表示例：items
 CREATE TABLE IF NOT EXISTS items (
-    id          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    id          BIGINT          NOT NULL AUTO_INCREMENT PRIMARY KEY,
     name        VARCHAR(255)    NOT NULL,
     description TEXT            NULL,
     quantity    INT             NOT NULL DEFAULT 0,
