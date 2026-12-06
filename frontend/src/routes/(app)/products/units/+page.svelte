@@ -271,6 +271,9 @@
 
 <style>
 	h1 { font-size: 1.4rem; }
+	button { padding: 0.4rem 0.8rem; border: 1px solid #ccc; border-radius: 4px; background: #f5f5f5; cursor: pointer; }
+	button.primary { background: #1677ff; border-color: #1677ff; color: #fff; }
+	button:disabled { opacity: 0.6; cursor: default; }
 	.toolbar { display: flex; gap: 0.8rem; align-items: center; justify-content: space-between; margin-bottom: 1rem; }
 	.search { position: relative; display: flex; align-items: center; }
 	.search input { width: 260px; padding: 0.45rem 2.2rem 0.45rem 0.7rem; border: 1px solid #ccc; border-radius: 4px; }
