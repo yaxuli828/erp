@@ -1,7 +1,6 @@
 use axum::extract::FromRequestParts;
 use axum::http::header;
 use axum::http::request::Parts;
-use axum::response::IntoResponse;
 use chrono::Utc;
 use jsonwebtoken::{decode, encode, DecodingKey, EncodingKey, Header, Validation};
 use serde::{Deserialize, Serialize};
@@ -101,34 +100,6 @@ where
             username: claims.username,
             role: claims.role,
         })
-    }
-}
-
-/// 路由级守卫：/api/items 等受保护子路由统一使用
-pub async fn auth_guard(
-    mut req: axum::http::Request<axum::body::Body>,
-    next: axum::middleware::Next,
-) -> axum::response::Response {
-    let token = req
-        .headers()
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-        .map(str::to_string);
-
-    match token {
-        Some(t) => match decode_token(&t) {
-            Ok(claims) => {
-                req.extensions_mut().insert(AuthUser {
-                    id: claims.sub,
-                    username: claims.username,
-                    role: claims.role,
-                });
-                next.run(req).await
-            }
-            Err(e) => e.into_response(),
-        },
-        None => AppError::Unauthorized("未登录".into()).into_response(),
     }
 }
 

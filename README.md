@@ -19,7 +19,7 @@
 │   │   ├── error.rs         # 统一错误 → JSON 响应
 │   │   └── routes/
 │   │       ├── health.rs    # GET /api/health 健康检查
-│   │       └── items.rs     # /api/items 示例 CRUD
+│   │       └── health.rs    # 健康检查
 │   ├── migrations/          # 建表 SQL（docker compose 首次启动自动执行）
 │   └── .env.example         # 环境变量模板
 ├── frontend/                # SvelteKit 应用（/api 代理到后端）
@@ -34,7 +34,7 @@
 docker compose up -d
 ```
 
-首次启动会自动执行 `backend/migrations/` 下的建表脚本，创建 `erp` 库和 `items` 表。
+首次启动会自动执行 `backend/migrations/` 下的建表脚本，创建 `erp` 库及业务表。
 默认连接串：`mysql://root:root@localhost:3306/erp`
 
 ### 2. 启动后端
@@ -66,11 +66,14 @@ npm run dev
 | GET | `/api/auth/bootstrap` | 无 | 系统是否需要初始注册（无用户时为 true） |
 | POST | `/api/auth/register` | 仅初始 | 创建首个管理员（有用户后返回 403） |
 | GET | `/api/auth/me` | Bearer | 当前登录用户 |
-| GET | `/api/items` | Bearer | 条目列表 |
-| GET | `/api/items/:id` | Bearer | 条目详情 |
-| POST | `/api/items` | Bearer | 新建条目 `{name, description?, quantity?}` |
-| PUT | `/api/items/:id` | Bearer | 更新条目 |
-| DELETE | `/api/items/:id` | Bearer | 删除条目 |
+| GET | `/api/products` | Bearer | 商品列表（?q= 模糊搜索） |
+| POST | `/api/products` | Bearer | 新建商品 |
+| PUT | `/api/products/:id` | Bearer | 更新商品 |
+| DELETE | `/api/products/:id` | Bearer | 删除商品 |
+| GET | `/api/units` | Bearer | 单位列表 |
+| POST/PUT/DELETE | `/api/units(/:id)` | Bearer | 单位维护 |
+| GET | `/api/categories` | Bearer | 分类列表 |
+| POST/PUT/DELETE | `/api/categories(/:id)` | Bearer | 分类维护 |
 | GET | `/api/users` | Bearer·管理员 | 用户列表 |
 | POST | `/api/users` | Bearer·管理员 | 创建用户 `{username, password, display_name?, role?}` |
 | PUT | `/api/users/:id` | Bearer·管理员 | 修改显示名/角色/重置密码 |
@@ -94,5 +97,5 @@ npm run dev
 
 - 数据库迁移改用 [sqlx-cli](https://github.com/launchbadge/sqlx/tree/main/sqlx-cli)（`sqlx migrate run`）管理版本
 - 增加认证（axum-extra / tower-sessions + JWT）
-- 业务表按 ERP 模块拆分（库存、订单、采购…），`items` 仅作示例
+- 业务表按 ERP 模块拆分（库存、订单、采购…）
 - 前端引入组件库与状态管理（如 svelte-stores / runes 模式已就位）
