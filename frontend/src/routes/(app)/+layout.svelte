@@ -30,6 +30,8 @@
 	<nav>
 		<span class="brand">ERP 系统</span>
 		<a href="/" class:active={page.url.pathname === '/'}>仪表盘</a>
+		<a href="/products" class:active={page.url.pathname === '/products'}>商品主数据</a>
+		<a href="/dicts" class:active={page.url.pathname === '/dicts'}>数据字典</a>
 		{#if user.role === 'admin'}
 			<a href="/users" class:active={page.url.pathname === '/users'}>用户管理</a>
 		{/if}

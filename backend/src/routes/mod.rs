@@ -1,6 +1,8 @@
 mod auth;
+mod dicts;
 mod health;
 mod items;
+mod products;
 mod users;
 
 use crate::auth::auth_guard;
@@ -15,5 +17,7 @@ pub fn router(state: AppState) -> Router {
         .nest("/api/auth", auth::routes())
         .nest("/api/items", items::routes().layer(middleware::from_fn(auth_guard)))
         .nest("/api/users", users::routes())
+        .nest("/api/products", products::routes())
+        .nest("/api/dicts", dicts::routes())
         .with_state(state)
 }
