@@ -16,6 +16,10 @@ pub struct Unit {
     pub base_rate: Option<f64>,
     pub source: String,
     pub alias: String,
+    pub created_by: String,
+    pub updated_by: String,
+    pub created_at: Option<String>,
+    pub updated_at: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -57,7 +61,10 @@ async fn list(
     let rows = match f.r#type.as_deref().filter(|t| !t.is_empty()) {
         Some(t) => {
             sqlx::query_as::<_, Unit>(
-                "SELECT id, name, unit_type, base_rate, source, alias FROM units
+                "SELECT id, name, unit_type, base_rate, source, alias, created_by, updated_by,
+                DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%s') AS created_at,
+                DATE_FORMAT(updated_at, '%Y-%m-%dT%H:%i:%s') AS updated_at
+         FROM units
                  WHERE unit_type = ? ORDER BY id",
             )
             .bind(t)
@@ -66,7 +73,10 @@ async fn list(
         }
         None => {
             sqlx::query_as::<_, Unit>(
-                "SELECT id, name, unit_type, base_rate, source, alias FROM units ORDER BY id",
+                "SELECT id, name, unit_type, base_rate, source, alias, created_by, updated_by,
+                DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%s') AS created_at,
+                DATE_FORMAT(updated_at, '%Y-%m-%dT%H:%i:%s') AS updated_at
+         FROM units ORDER BY id",
             )
             .fetch_all(&state.db)
             .await?
@@ -77,7 +87,7 @@ async fn list(
 
 /// POST /api/units —— 仅可新增计数单位（计重单位系统内置）
 async fn create(
-    _auth: AuthUser,
+    auth: AuthUser,
     State(state): State<AppState>,
     Json(p): Json<UnitInput>,
 ) -> AppResult<Json<Unit>> {
@@ -97,10 +107,13 @@ async fn create(
     }
 
     let id = sqlx::query(
-        "INSERT INTO units (name, unit_type, source, alias) VALUES (?, 'count', 'custom', ?)",
+        "INSERT INTO units (name, unit_type, source, alias, created_by, updated_by)
+         VALUES (?, 'count', 'custom', ?, ?, ?)",
     )
     .bind(&name)
     .bind(p.alias.as_deref().unwrap_or(""))
+    .bind(&auth.username)
+    .bind(&auth.username)
     .execute(&state.db)
     .await?
     .last_insert_id() as i64;
@@ -110,7 +123,7 @@ async fn create(
 
 /// PUT /api/units/{id} —— 系统内置单位不可修改
 async fn update(
-    _auth: AuthUser,
+    auth: AuthUser,
     State(state): State<AppState>,
     Path(id): Path<i64>,
     Json(p): Json<UnitInput>,
@@ -124,9 +137,10 @@ async fn update(
         return Err(AppError::BadRequest("名称不能为空".into()));
     }
 
-    sqlx::query("UPDATE units SET name = ?, alias = ? WHERE id = ?")
+    sqlx::query("UPDATE units SET name = ?, alias = ?, updated_by = ? WHERE id = ?")
         .bind(&name)
         .bind(p.alias.as_deref().unwrap_or(""))
+        .bind(&auth.username)
         .bind(id)
         .execute(&state.db)
         .await?;
@@ -159,7 +173,10 @@ async fn convert(
     let qty = q.qty.unwrap_or(1.0);
 
     let from: Unit = sqlx::query_as::<_, Unit>(
-        "SELECT id, name, unit_type, base_rate, source, alias FROM units WHERE name = ?",
+        "SELECT id, name, unit_type, base_rate, source, alias, created_by, updated_by,
+                DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%s') AS created_at,
+                DATE_FORMAT(updated_at, '%Y-%m-%dT%H:%i:%s') AS updated_at
+         FROM units WHERE name = ?",
     )
     .bind(&q.from)
     .fetch_optional(&state.db)
@@ -167,7 +184,10 @@ async fn convert(
     .ok_or_else(|| AppError::NotFound(format!("单位 {} 不存在", q.from)))?;
 
     let to: Unit = sqlx::query_as::<_, Unit>(
-        "SELECT id, name, unit_type, base_rate, source, alias FROM units WHERE name = ?",
+        "SELECT id, name, unit_type, base_rate, source, alias, created_by, updated_by,
+                DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%s') AS created_at,
+                DATE_FORMAT(updated_at, '%Y-%m-%dT%H:%i:%s') AS updated_at
+         FROM units WHERE name = ?",
     )
     .bind(&q.to)
     .fetch_optional(&state.db)
@@ -188,7 +208,10 @@ async fn convert(
 
 async fn fetch_one(state: &AppState, id: i64) -> AppResult<Unit> {
     sqlx::query_as::<_, Unit>(
-        "SELECT id, name, unit_type, base_rate, source, alias FROM units WHERE id = ?",
+        "SELECT id, name, unit_type, base_rate, source, alias, created_by, updated_by,
+                DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%s') AS created_at,
+                DATE_FORMAT(updated_at, '%Y-%m-%dT%H:%i:%s') AS updated_at
+         FROM units WHERE id = ?",
     )
     .bind(id)
     .fetch_optional(&state.db)

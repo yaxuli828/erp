@@ -101,7 +101,7 @@
 <div class="table-card">
 	<table>
 		<thead>
-			<tr><th>名称</th><th>类型</th><th>来源</th><th>别名</th><th>操作</th></tr>
+			<tr><th>名称</th><th>类型</th><th>来源</th><th>别名</th><th>建立人</th><th>建立时间</th><th>修改人</th><th>最后修改时间</th><th>操作</th></tr>
 		</thead>
 		<tbody>
 			{#each list as u (u.id)}
@@ -113,6 +113,10 @@
 						{:else}<span class="tag">手动建立</span>{/if}
 					</td>
 					<td>{u.alias || '-'}</td>
+					<td>{u.created_by || '-'}</td>
+					<td>{u.created_at || '-'}</td>
+					<td>{u.updated_by || '-'}</td>
+					<td>{u.updated_at || '-'}</td>
 					<td class="ops">
 						{#if u.source === 'system'}
 							<span class="muted">不可修改</span>
