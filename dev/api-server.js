@@ -263,25 +263,57 @@ async function handle(req, res, url, body) {
 		const auth = await getAuth(req);
 		await requirePerm(auth, 'btn:categories:import');
 		const items = body.items || [];
+		// 与 Rust 后端一致：字段为 parent；名称索引支持后续行引用本文件新建的上级
+		const [all] = await pool.query('SELECT id, name, level, parent_id FROM categories');
+		const by_name = new Map();
+		for (const r of all) {
+			if (!by_name.has(r.name)) by_name.set(r.name, []);
+			by_name.get(r.name).push(r);
+		}
 		let created = 0;
 		const failed = [];
+		const seen = new Set();
 		for (let i = 0; i < items.length; i++) {
 			const it = items[i];
-			let parent = null;
-			if (it.parent_name) {
-				const [pr] = await pool.query('SELECT id, level FROM categories WHERE name = ?', [it.parent_name]);
-				parent = pr[0];
-				if (!parent) {
-					failed.push({ row: i + 2, cols: [it.name, it.parent_name], reason: `上级分类「${it.parent_name}」不存在` });
-					continue;
-				}
-			}
-			const [dup] = await pool.query('SELECT id FROM categories WHERE name = ? AND parent_id <=> ?', [it.name, parent ? parent.id : null]);
-			if (dup.length) {
-				failed.push({ row: i + 2, cols: [it.name, it.parent_name || ''], reason: '同级下已存在同名分类' });
+			const name = String(it.name ?? '').trim();
+			const parent = String(it.parent ?? it.parent_name ?? '').trim();
+			const cols = [name, parent];
+			if (!name) {
+				failed.push({ row: i + 1, cols, reason: '名称（必填）未填写' });
 				continue;
 			}
-			await pool.query('INSERT INTO categories (name, level, parent_id, created_by, updated_by) VALUES (?, ?, ?, ?, ?)', [it.name, parent ? parent.level + 1 : 1, parent ? parent.id : null, auth.username, auth.username]);
+			let parent_id = null;
+			let level = 1;
+			if (parent) {
+				const v = by_name.get(parent) || [];
+				if (!v.length) {
+					failed.push({ row: i + 1, cols, reason: `上级分类「${parent}」不存在` });
+					continue;
+				}
+				if (v.length > 1) {
+					failed.push({ row: i + 1, cols, reason: `上级分类「${parent}」名称不唯一` });
+					continue;
+				}
+				if (v[0].level >= 3) {
+					failed.push({ row: i + 1, cols, reason: '最多支持三级分类' });
+					continue;
+				}
+				parent_id = v[0].id;
+				level = v[0].level + 1;
+			}
+			const key = name + '|' + parent_id;
+			if (seen.has(key)) {
+				failed.push({ row: i + 1, cols, reason: '文件内同级名称重复' });
+				continue;
+			}
+			seen.add(key);
+			if (all.some((r) => r.name === name && r.parent_id === parent_id)) {
+				failed.push({ row: i + 1, cols, reason: '同级下已存在同名分类' });
+				continue;
+			}
+			const [r] = await pool.query('INSERT INTO categories (name, level, parent_id, created_by, updated_by) VALUES (?, ?, ?, ?, ?)', [name, level, parent_id, auth.username, auth.username]);
+			if (!by_name.has(name)) by_name.set(name, []);
+			by_name.get(name).push({ id: r.insertId, name, level, parent_id });
 			created++;
 		}
 		return send(res, 200, { total: items.length, created, failed });
