@@ -29,7 +29,6 @@
 <div class="wrap">
 	<form class="card" onsubmit={submit}>
 		<h1>ERP 系统</h1>
-		<p class="muted">请登录以进入后台</p>
 
 		<label>
 			用户名
@@ -70,6 +69,5 @@
 	input { padding: 0.5rem; border: 1px solid #ccc; border-radius: 4px; }
 	button { padding: 0.6rem; border: none; border-radius: 4px; background: #1677ff; color: #fff; cursor: pointer; }
 	button:disabled { background: #91caff; }
-	.muted { color: #888; margin: 0; font-size: 0.85rem; }
 	.error { color: #c0392b; margin: 0; font-size: 0.85rem; }
 </style>
