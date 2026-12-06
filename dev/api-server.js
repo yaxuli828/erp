@@ -1,0 +1,465 @@
+// ERP 预览 API 服务器（Node 实现，接口契约与 backend/ 的 Axum 后端一致）
+// 数据存真实 MySQL：schema 与种子来自 backend/migrations/，可与 Rust 后端共用同一库。
+// 兼容点：JWT 为 HS256 + JWT_SECRET（默认 dev-secret-change-me）；密码为 bcrypt 哈希。
+//
+// 环境变量：MYSQL_HOST(127.0.0.1) MYSQL_PORT(3306) MYSQL_USER(root) MYSQL_PASSWORD(root) MYSQL_DATABASE(erp) JWT_SECRET
+// 跨会话/跨容器共享数据时，把 MYSQL_HOST 指向运行 MySQL 的容器地址即可。
+
+const http = require('http');
+const crypto = require('crypto');
+const mysql = require('mysql2/promise');
+const bcrypt = require('bcryptjs');
+
+const PORT = +(process.env.PORT || 8080);
+const JWT_SECRET = process.env.JWT_SECRET || 'dev-secret-change-me';
+
+const pool = mysql.createPool({
+	host: process.env.MYSQL_HOST || '127.0.0.1',
+	port: +(process.env.MYSQL_PORT || 3306),
+	user: process.env.MYSQL_USER || 'root',
+	password: process.env.MYSQL_PASSWORD || 'root',
+	database: process.env.MYSQL_DATABASE || 'erp',
+	connectionLimit: 10,
+	waitForConnections: true,
+	dateStrings: true,
+});
+
+// ---------- JWT（HS256，与 Rust jsonwebtoken 默认头一致） ----------
+const b64url = (buf) => Buffer.from(buf).toString('base64url');
+
+function issueToken(id, username, role) {
+	const exp = Math.floor(Date.now() / 1000) + 24 * 3600;
+	const head = b64url(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
+	const body = b64url(JSON.stringify({ sub: id, username, role, exp }));
+	const sig = crypto.createHmac('sha256', JWT_SECRET).update(`${head}.${body}`).digest('base64url');
+	return `${head}.${body}.${sig}`;
+}
+
+function decodeToken(token) {
+	const parts = String(token || '').split('.');
+	if (parts.length !== 3) return null;
+	try {
+		const sig = crypto.createHmac('sha256', JWT_SECRET).update(`${parts[0]}.${parts[1]}`).digest('base64url');
+		if (sig !== parts[2]) return null;
+		const claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString());
+		if (claims.exp && claims.exp < Math.floor(Date.now() / 1000)) return null;
+		return claims;
+	} catch {
+		return null;
+	}
+}
+
+// ---------- HTTP 工具 ----------
+class ApiError extends Error {
+	constructor(status, message) {
+		super(message);
+		this.status = status;
+	}
+}
+
+function send(res, status, body) {
+	const data = body === undefined ? '' : JSON.stringify(body);
+	res.writeHead(status, {
+		'Content-Type': 'application/json; charset=utf-8',
+		'Access-Control-Allow-Origin': '*',
+		'Access-Control-Allow-Headers': 'Authorization, Content-Type',
+		'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
+	});
+	res.end(data);
+}
+
+function readBody(req) {
+	return new Promise((resolve) => {
+		let raw = '';
+		req.on('data', (c) => (raw += c));
+		req.on('end', () => {
+			try {
+				resolve(raw ? JSON.parse(raw) : {});
+			} catch {
+				resolve({});
+			}
+		});
+	});
+}
+
+// ---------- 权限 ----------
+async function loadUserInfo(userId) {
+	const [[user]] = await pool.query('SELECT id, username, display_name, role FROM users WHERE id = ?', [userId]);
+	if (!user) throw new ApiError(401, '用户不存在');
+	const [roleRows] = await pool.query(
+		'SELECT r.code FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = ?',
+		[userId]
+	);
+	const roles = roleRows.map((r) => r.code);
+	const is_admin = roles.includes('admin');
+	const [permRows] = await pool.query(
+		`SELECT p.code, rp.state FROM user_roles ur
+		 JOIN role_permissions rp ON rp.role_id = ur.role_id
+		 JOIN permissions p ON p.id = rp.permission_id
+		 WHERE ur.user_id = ?`,
+		[userId]
+	);
+	// 合并规则：任一角色 deny → 无权；否则任一角色 allow → 有权
+	const denied = new Set();
+	const allowed = new Set();
+	for (const r of permRows) (r.state === 'deny' ? denied : allowed).add(r.code);
+	const permissions = [...allowed].filter((c) => !denied.has(c));
+	return {
+		id: user.id,
+		username: user.username,
+		display_name: user.display_name,
+		role: user.role,
+		roles,
+		permissions,
+		is_admin,
+	};
+}
+
+async function getAuth(req) {
+	const header = req.headers.authorization || '';
+	const token = header.startsWith('Bearer ') ? header.slice(7) : null;
+	const claims = token ? decodeToken(token) : null;
+	if (!claims) throw new ApiError(401, '登录已过期或令牌无效，请重新登录');
+	return { id: claims.sub, username: claims.username, is_admin: claims.role === 'admin' };
+}
+
+async function requirePerm(auth, code) {
+	if (auth.is_admin) return;
+	const info = await loadUserInfo(auth.id);
+	if (!info.permissions.includes(code)) throw new ApiError(403, `缺少权限：${code}`);
+}
+
+async function userRoleCodes(userId) {
+	const [rows] = await pool.query('SELECT r.code FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = ?', [userId]);
+	return rows.map((r) => r.code);
+}
+
+// ---------- 路由 ----------
+async function handle(req, res, url, body) {
+	const p = url.pathname;
+	const m = req.method;
+
+	if (p === '/api/health') return send(res, 200, { status: 'ok', db: 'mysql' });
+
+	// ---- 鉴权 ----
+	if (p === '/api/auth/bootstrap') {
+		const [[{ n }]] = await pool.query('SELECT COUNT(*) AS n FROM users');
+		return send(res, 200, { needs_init: n === 0 });
+	}
+	if (p === '/api/auth/register' && m === 'POST') {
+		const [[{ n }]] = await pool.query('SELECT COUNT(*) AS n FROM users');
+		if (n > 0) throw new ApiError(403, '初始化已完成，请直接登录');
+		const { username, password, display_name } = body;
+		if (!username || !password) throw new ApiError(400, '用户名和密码必填');
+		const hash = bcrypt.hashSync(password, 10);
+		const [r] = await pool.query(
+			"INSERT INTO users (username, password_hash, display_name, role) VALUES (?, ?, ?, 'admin')",
+			[username, hash, display_name || '系统管理员']
+		);
+		const [roles] = await pool.query("SELECT id FROM roles WHERE code = 'admin'");
+		if (roles[0]) await pool.query('INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)', [r.insertId, roles[0].id]);
+		return send(res, 200, { token: issueToken(r.insertId, username, 'admin'), expires_in: 86400 });
+	}
+	if (p === '/api/auth/login' && m === 'POST') {
+		const [rows] = await pool.query('SELECT id, username, password_hash, role FROM users WHERE username = ?', [body.username]);
+		const user = rows[0];
+		if (!user || !bcrypt.compareSync(body.password || '', user.password_hash)) throw new ApiError(401, '用户名或密码错误');
+		return send(res, 200, { token: issueToken(user.id, user.username, user.role), expires_in: 86400 });
+	}
+	if (p === '/api/auth/me') {
+		const auth = await getAuth(req);
+		return send(res, 200, await loadUserInfo(auth.id));
+	}
+
+	// ---- 单位 ----
+	if (p === '/api/units' && m === 'GET') {
+		const auth = await getAuth(req);
+		await requirePerm(auth, 'menu:units');
+		const [rows] = await pool.query('SELECT * FROM units ORDER BY id');
+		return send(res, 200, rows);
+	}
+	if (p === '/api/units' && m === 'POST') {
+		const auth = await getAuth(req);
+		await requirePerm(auth, 'btn:units:create');
+		const { name, unit_type, alias } = body;
+		if (!name) throw new ApiError(400, '名称必填');
+		await pool.query(
+			"INSERT INTO units (name, unit_type, base_rate, source, alias, created_by, updated_by) VALUES (?, ?, ?, 'custom', ?, ?, ?)",
+			[name, unit_type || 'count', unit_type === 'weight' ? body.base_rate ?? null : null, alias || '', auth.username, auth.username]
+		);
+		const [rows] = await pool.query('SELECT * FROM units WHERE name = ?', [name]);
+		return send(res, 200, rows[0]);
+	}
+	if (p === '/api/units/import' && m === 'POST') {
+		const auth = await getAuth(req);
+		await requirePerm(auth, 'btn:units:import');
+		const items = body.items || [];
+		let created = 0;
+		const failed = [];
+		for (let i = 0; i < items.length; i++) {
+			const it = items[i];
+			const [dup] = await pool.query('SELECT id FROM units WHERE name = ?', [it.name]);
+			if (dup.length) {
+				failed.push({ row: i + 2, cols: [it.name, it.alias || ''], reason: `「${it.name}」已存在` });
+				continue;
+			}
+			await pool.query(
+				"INSERT INTO units (name, unit_type, source, alias, created_by, updated_by) VALUES (?, 'count', 'custom', ?, ?, ?)",
+				[it.name, it.alias || '', auth.username, auth.username]
+			);
+			created++;
+		}
+		return send(res, 200, { total: items.length, created, failed });
+	}
+	if (p === '/api/units/convert') {
+		const [from] = await pool.query('SELECT base_rate FROM units WHERE name = ?', [url.searchParams.get('from')]);
+		const [to] = await pool.query('SELECT base_rate FROM units WHERE name = ?', [url.searchParams.get('to')]);
+		if (!from.length || !to.length || from[0].base_rate == null || to[0].base_rate == null) throw new ApiError(400, '换算单位需为计重单位');
+		const qty = Number(url.searchParams.get('qty') || 0);
+		return send(res, 200, { result: (qty * from[0].base_rate) / to[0].base_rate });
+	}
+	let mm = p.match(/^\/api\/units\/(\d+)$/);
+	if (mm) {
+		const id = Number(mm[1]);
+		const auth = await getAuth(req);
+		const [rows] = await pool.query('SELECT source FROM units WHERE id = ?', [id]);
+		if (!rows.length) throw new ApiError(404, '单位不存在');
+		if (rows[0].source === 'system') throw new ApiError(400, '系统内置单位不可修改');
+		if (m === 'PUT') {
+			await requirePerm(auth, 'btn:units:update');
+			await pool.query('UPDATE units SET name = ?, alias = ?, updated_by = ? WHERE id = ?', [body.name, body.alias || '', auth.username, id]);
+			const [u] = await pool.query('SELECT * FROM units WHERE id = ?', [id]);
+			return send(res, 200, u[0]);
+		}
+		if (m === 'DELETE') {
+			await requirePerm(auth, 'btn:units:delete');
+			await pool.query('DELETE FROM units WHERE id = ?', [id]);
+			return send(res, 204);
+		}
+	}
+
+	// ---- 分类 ----
+	const CAT_SELECT = `SELECT c.id, c.name, c.level, c.parent_id, p.name AS parent_name,
+		c.created_by, c.updated_by,
+		DATE_FORMAT(c.created_at, '%Y-%m-%d %H:%i:%s') AS created_at,
+		DATE_FORMAT(c.updated_at, '%Y-%m-%d %H:%i:%s') AS updated_at
+		FROM categories c LEFT JOIN categories p ON p.id = c.parent_id`;
+	if (p === '/api/categories' && m === 'GET') {
+		const auth = await getAuth(req);
+		await requirePerm(auth, 'menu:categories');
+		const [rows] = await pool.query(`${CAT_SELECT} ORDER BY c.level, c.id`);
+		return send(res, 200, rows);
+	}
+	if (p === '/api/categories' && m === 'POST') {
+		const auth = await getAuth(req);
+		await requirePerm(auth, 'btn:categories:create');
+		const parent = body.parent_id ? (await pool.query('SELECT id, level FROM categories WHERE id = ?', [body.parent_id]))[0][0] : null;
+		const level = parent ? parent.level + 1 : 1;
+		if (level > 3) throw new ApiError(400, '最多三级分类');
+		const [r] = await pool.query('INSERT INTO categories (name, level, parent_id, created_by, updated_by) VALUES (?, ?, ?, ?, ?)', [body.name, level, parent ? parent.id : null, auth.username, auth.username]);
+		return send(res, 200, { id: r.insertId, name: body.name, level, parent_id: parent ? parent.id : null });
+	}
+	if (p === '/api/categories/import' && m === 'POST') {
+		const auth = await getAuth(req);
+		await requirePerm(auth, 'btn:categories:import');
+		const items = body.items || [];
+		let created = 0;
+		const failed = [];
+		for (let i = 0; i < items.length; i++) {
+			const it = items[i];
+			let parent = null;
+			if (it.parent_name) {
+				const [pr] = await pool.query('SELECT id, level FROM categories WHERE name = ?', [it.parent_name]);
+				parent = pr[0];
+				if (!parent) {
+					failed.push({ row: i + 2, cols: [it.name, it.parent_name], reason: `上级分类「${it.parent_name}」不存在` });
+					continue;
+				}
+			}
+			const [dup] = await pool.query('SELECT id FROM categories WHERE name = ? AND parent_id <=> ?', [it.name, parent ? parent.id : null]);
+			if (dup.length) {
+				failed.push({ row: i + 2, cols: [it.name, it.parent_name || ''], reason: '同级下已存在同名分类' });
+				continue;
+			}
+			await pool.query('INSERT INTO categories (name, level, parent_id, created_by, updated_by) VALUES (?, ?, ?, ?, ?)', [it.name, parent ? parent.level + 1 : 1, parent ? parent.id : null, auth.username, auth.username]);
+			created++;
+		}
+		return send(res, 200, { total: items.length, created, failed });
+	}
+	mm = p.match(/^\/api\/categories\/(\d+)$/);
+	if (mm) {
+		const id = Number(mm[1]);
+		const auth = await getAuth(req);
+		if (m === 'PUT') {
+			await requirePerm(auth, 'btn:categories:update');
+			await pool.query('UPDATE categories SET name = ?, updated_by = ? WHERE id = ?', [body.name, auth.username, id]);
+			return send(res, 200, { id });
+		}
+		if (m === 'DELETE') {
+			await requirePerm(auth, 'btn:categories:delete');
+			const [kids] = await pool.query('SELECT id FROM categories WHERE parent_id = ?', [id]);
+			if (kids.length) throw new ApiError(400, '存在子分类，不可删除');
+			await pool.query('DELETE FROM categories WHERE id = ?', [id]);
+			return send(res, 204);
+		}
+	}
+
+	// ---- 用户 ----
+	if (p === '/api/users' && m === 'GET') {
+		const auth = await getAuth(req);
+		await requirePerm(auth, 'menu:permission');
+		const [rows] = await pool.query(
+			`SELECT id, username, display_name, role, created_by, updated_by,
+			 DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:%s') AS created_at,
+			 DATE_FORMAT(updated_at, '%Y-%m-%d %H:%i:%s') AS updated_at
+			 FROM users ORDER BY id`
+		);
+		for (const r of rows) r.roles = await userRoleCodes(r.id);
+		return send(res, 200, rows);
+	}
+	async function createUser(it, by) {
+		const hash = bcrypt.hashSync(it.password || '123456', 10);
+		const [r] = await pool.query('INSERT INTO users (username, password_hash, display_name, role) VALUES (?, ?, ?, ?)', [it.username, hash, it.display_name || it.username, it.role === 'admin' ? 'admin' : 'operator']);
+		const codes = Array.isArray(it.roles) ? it.roles : [];
+		for (const code of codes) {
+			const [rr] = await pool.query('SELECT id FROM roles WHERE code = ?', [code]);
+			if (rr[0]) await pool.query('INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)', [r.insertId, rr[0].id]);
+		}
+		return r.insertId;
+	}
+	if (p === '/api/users' && m === 'POST') {
+		const auth = await getAuth(req);
+		await requirePerm(auth, 'btn:users:create');
+		if (!body.username || !body.password) throw new ApiError(400, '用户名和密码必填');
+		const [dup] = await pool.query('SELECT id FROM users WHERE username = ?', [body.username]);
+		if (dup.length) throw new ApiError(400, '用户名已存在');
+		const id = await createUser(body, auth.username);
+		return send(res, 200, { id, username: body.username });
+	}
+	if (p === '/api/users/import' && m === 'POST') {
+		const auth = await getAuth(req);
+		await requirePerm(auth, 'btn:users:import');
+		const items = body.items || [];
+		let created = 0;
+		const failed = [];
+		for (let i = 0; i < items.length; i++) {
+			const it = items[i];
+			const [dup] = await pool.query('SELECT id FROM users WHERE username = ?', [it.username]);
+			if (dup.length) {
+				failed.push({ row: i + 2, cols: [it.username, it.password || '', it.display_name || '', (it.roles || []).join(',')], reason: `用户名「${it.username}」已存在` });
+				continue;
+			}
+			await createUser(it, auth.username);
+			created++;
+		}
+		return send(res, 200, { total: items.length, created, failed });
+	}
+	mm = p.match(/^\/api\/users\/(\d+)$/);
+	if (mm) {
+		const id = Number(mm[1]);
+		const auth = await getAuth(req);
+		if (m === 'PUT') {
+			await requirePerm(auth, 'btn:users:update');
+			if (body.display_name !== undefined) await pool.query('UPDATE users SET display_name = ? WHERE id = ?', [body.display_name, id]);
+			if (body.password) await pool.query('UPDATE users SET password_hash = ? WHERE id = ?', [bcrypt.hashSync(body.password, 10), id]);
+			if (Array.isArray(body.roles)) {
+				await pool.query('DELETE FROM user_roles WHERE user_id = ?', [id]);
+				for (const code of body.roles) {
+					const [rr] = await pool.query('SELECT id FROM roles WHERE code = ?', [code]);
+					if (rr[0]) await pool.query('INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)', [id, rr[0].id]);
+				}
+			}
+			return send(res, 200, { id });
+		}
+		if (m === 'DELETE') {
+			await requirePerm(auth, 'btn:users:delete');
+			if (id === auth.id) throw new ApiError(400, '不可删除当前登录用户');
+			await pool.query('DELETE FROM user_roles WHERE user_id = ?', [id]);
+			await pool.query('DELETE FROM users WHERE id = ?', [id]);
+			return send(res, 204);
+		}
+	}
+
+	// ---- 角色 / 权限 ----
+	if (p === '/api/permissions') {
+		const auth = await getAuth(req);
+		const [rows] = await pool.query('SELECT id, code, type, name, parent_code, sort_order FROM permissions ORDER BY sort_order, id');
+		return send(res, 200, rows);
+	}
+	if (p === '/api/roles' && m === 'GET') {
+		const auth = await getAuth(req);
+		const [rows] = await pool.query('SELECT id, code, name, remark, is_system FROM roles ORDER BY id');
+		return send(res, 200, rows);
+	}
+	if (p === '/api/roles' && m === 'POST') {
+		const auth = await getAuth(req);
+		await requirePerm(auth, 'menu:permission:roles');
+		const [r] = await pool.query('INSERT INTO roles (code, name, remark, is_system) VALUES (?, ?, ?, 0)', [body.code, body.name, body.remark || '']);
+		return send(res, 200, { id: r.insertId, code: body.code, name: body.name, remark: body.remark || '' });
+	}
+	mm = p.match(/^\/api\/roles\/(\d+)\/permissions$/);
+	if (mm) {
+		const id = Number(mm[1]);
+		const auth = await getAuth(req);
+		await requirePerm(auth, 'menu:permission:roles');
+		if (m === 'GET') {
+			const [rows] = await pool.query('SELECT p.code, rp.state FROM role_permissions rp JOIN permissions p ON p.id = rp.permission_id WHERE rp.role_id = ?', [id]);
+			const states = {};
+			for (const r of rows) states[r.code] = r.state;
+			return send(res, 200, states);
+		}
+		if (m === 'PUT') {
+			const states = body.states || {};
+			await pool.query('DELETE FROM role_permissions WHERE role_id = ?', [id]);
+			for (const [code, state] of Object.entries(states)) {
+				if (!state || state === 'none') continue;
+				const [pr] = await pool.query('SELECT id FROM permissions WHERE code = ?', [code]);
+				if (pr[0]) await pool.query('INSERT INTO role_permissions (role_id, permission_id, state) VALUES (?, ?, ?)', [id, pr[0].id, state]);
+			}
+			return send(res, 200, { ok: true });
+		}
+	}
+	mm = p.match(/^\/api\/roles\/(\d+)$/);
+	if (mm) {
+		const id = Number(mm[1]);
+		const auth = await getAuth(req);
+		const [rows] = await pool.query('SELECT is_system FROM roles WHERE id = ?', [id]);
+		if (!rows.length) throw new ApiError(404, '角色不存在');
+		if (m === 'PUT') {
+			await requirePerm(auth, 'menu:permission:roles');
+			if (rows[0].is_system) throw new ApiError(400, '系统内置角色不可修改');
+			await pool.query('UPDATE roles SET name = ?, remark = ? WHERE id = ?', [body.name, body.remark || '', id]);
+			return send(res, 200, { id });
+		}
+		if (m === 'DELETE') {
+			await requirePerm(auth, 'menu:permission:roles');
+			if (rows[0].is_system) throw new ApiError(400, '系统内置角色不可删除');
+			await pool.query('DELETE FROM role_permissions WHERE role_id = ?', [id]);
+			await pool.query('DELETE FROM user_roles WHERE role_id = ?', [id]);
+			await pool.query('DELETE FROM roles WHERE id = ?', [id]);
+			return send(res, 204);
+		}
+	}
+
+	throw new ApiError(404, `未实现的接口: ${m} ${p}`);
+}
+
+const server = http.createServer(async (req, res) => {
+	if (req.method === 'OPTIONS') return send(res, 204);
+	const url = new URL(req.url, 'http://localhost');
+	try {
+		const body = await readBody(req);
+		await handle(req, res, url, body);
+	} catch (e) {
+		if (e instanceof ApiError) return send(res, e.status, { error: e.message });
+		console.error('[api]', e);
+		send(res, 500, { error: e.message || '服务器内部错误' });
+	}
+});
+
+pool
+	.query('SELECT 1')
+	.then(() => console.log('[api] MySQL connected'))
+	.catch((e) => console.error('[api] MySQL connect failed:', e.message));
+
+server.listen(PORT, () => console.log(`[api] listening on :${PORT}`));

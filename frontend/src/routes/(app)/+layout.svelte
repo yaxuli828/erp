@@ -1,0 +1,103 @@
+<script>
+	import { onMount } from 'svelte';
+	import { goto } from '$app/navigation';
+	import { page } from '$app/state';
+	import { api, clearToken, getToken } from '$lib/api';
+	import { session } from '$lib/session.svelte.js';
+
+	let user = $state(null);
+	let ready = $state(false);
+
+	onMount(async () => {
+		if (!getToken()) {
+			await goto('/login');
+			return;
+		}
+		try {
+			user = await api('/api/auth/me');
+			session.setMe(user);
+			ready = true;
+		} catch {
+			await goto('/login');
+		}
+	});
+
+	function logout() {
+		clearToken();
+		session.clear();
+		goto('/login');
+	}
+</script>
+
+{#if ready}
+	<nav>
+		<span class="brand">ERP 系统</span>
+		{#if session.can('menu:dashboard')}
+			<a href="/" class:active={page.url.pathname === '/'}>仪表盘</a>
+		{/if}
+		{#if session.can('menu:products') || session.can('menu:units')}
+			<div class="menu" class:active={page.url.pathname.startsWith('/products')}>
+				<span>商品主数据</span>
+				<div class="dropdown">
+					{#if session.can('menu:units')}
+						<a href="/products/units" class:active={page.url.pathname === '/products/units'}>单位维护</a>
+					{/if}
+					{#if session.can('menu:categories')}
+						<a href="/products/categories" class:active={page.url.pathname === '/products/categories'}>分类维护</a>
+					{/if}
+				</div>
+			</div>
+		{/if}
+		{#if session.can('menu:permission') || session.can('menu:permission:users') || session.can('menu:permission:roles')}
+			<div class="menu" class:active={page.url.pathname === '/users' || page.url.pathname === '/roles'}>
+				<span>权限管理</span>
+				<div class="dropdown">
+					{#if session.can('menu:permission:users')}
+						<a href="/users" class:active={page.url.pathname === '/users'}>用户管理</a>
+					{/if}
+					{#if session.can('menu:permission:roles')}
+						<a href="/roles" class:active={page.url.pathname === '/roles'}>角色管理</a>
+					{/if}
+				</div>
+			</div>
+		{/if}
+		<span class="spacer"></span>
+		<span class="who">{user.display_name || user.username}（{user.role === 'admin' ? '管理员' : '操作员'}）</span>
+		<button onclick={logout}>退出</button>
+	</nav>
+	<main>
+		<slot />
+	</main>
+{:else}
+	<main class="loading">加载中…</main>
+{/if}
+
+<style>
+	nav {
+		display: flex;
+		align-items: stretch;
+		gap: 0.2rem;
+		padding: 0 1.2rem;
+		background: #001529;
+		color: #fff;
+		font-family: system-ui, sans-serif;
+	}
+	.brand { font-weight: 700; margin-right: 0.5rem; align-self: center; }
+	nav a { color: #ffffffb3; text-decoration: none; padding: 0.8rem 0.8rem; border-radius: 0; display: flex; align-items: center; }
+	nav a:hover, nav a.active { background: rgb(255 255 255 / 0.1); color: #fff; }
+	.menu { position: relative; display: flex; }
+	.menu > span { color: #ffffffb3; padding: 0.8rem; display: flex; align-items: center; cursor: default; }
+	.menu:hover > span, .menu.active > span { background: rgb(255 255 255 / 0.1); color: #fff; }
+	.dropdown { display: none; position: absolute; top: 100%; left: 0; min-width: 110px; background: #002140; border-radius: 4px; box-shadow: 0 2px 8px rgb(0 0 0 / 0.3); padding: 0.3rem 0; z-index: 10; }
+	.menu:hover .dropdown { display: block; }
+	/* 透明桥接区：填充下拉与主菜单之间的间隙，保持悬停连续 */
+	.menu::after { content: ''; position: absolute; top: 100%; left: 0; width: 100%; height: 2px; }
+	.dropdown { top: calc(100% + 2px); }
+	.dropdown a { display: block; padding: 0.4rem 0.9rem; }
+	.dropdown a:hover, .dropdown a.active { background: rgb(255 255 255 / 0.1); color: #fff; }
+	.spacer { flex: 1; }
+	.who { font-size: 0.85rem; color: #ffffffb3; align-self: center; }
+	nav button { border: 1px solid #ffffff59; background: transparent; color: #fff; border-radius: 4px; padding: 0.25rem 0.7rem; cursor: pointer; align-self: center; }
+	main { padding: 1.5rem; font-family: system-ui, sans-serif; }
+	.loading { padding: 3rem; text-align: center; color: #888; }
+</style>
