@@ -217,7 +217,6 @@
 	.cb-title { font-size: 0.85rem; color: #333; font-weight: 600; }
 	.tree { max-height: 62vh; overflow-y: auto; }
 	.tnode { display: flex; align-items: center; justify-content: space-between; gap: 0.4rem; padding-top: 0.35rem; padding-bottom: 0.35rem; padding-right: 0.4rem; font-size: 0.88rem; color: #333; cursor: pointer; border-radius: 0; }
-	.tnode:hover { background: #f5f5f5; }
 	.tname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.tacts { display: flex; gap: 0.25rem; flex-shrink: 0; }
 	.tacts button { padding: 0.05rem 0.35rem; font-size: 0.75rem; border: 1px solid #d9d9d9; border-radius: 3px; background: #fff; color: #1677ff; cursor: pointer; }
