@@ -88,32 +88,34 @@
 	</form>
 {/if}
 
-<table>
-	<thead>
-		<tr><th>名称</th><th>类型</th><th>来源</th><th>别名</th><th>操作</th></tr>
-	</thead>
-	<tbody>
-		{#each list as u (u.id)}
-			<tr>
-				<td>{u.name}</td>
-				<td>{u.unit_type === 'weight' ? '计重' : '计数'}</td>
-				<td>
-					{#if u.source === 'system'}<span class="tag system">系统内置</span>
-					{:else}<span class="tag">手动建立</span>{/if}
-				</td>
-				<td>{u.alias || '-'}</td>
-				<td class="ops">
-					{#if u.source === 'system'}
-						<span class="muted">不可修改</span>
-					{:else}
-						<button onclick={() => startEdit(u)}>编辑</button>
-						<button onclick={() => remove(u)}>删除</button>
-					{/if}
-				</td>
-			</tr>
-		{/each}
-	</tbody>
-</table>
+<div class="table-card">
+	<table>
+		<thead>
+			<tr><th>名称</th><th>类型</th><th>来源</th><th>别名</th><th>操作</th></tr>
+		</thead>
+		<tbody>
+			{#each list as u (u.id)}
+				<tr>
+					<td>{u.name}</td>
+					<td>{u.unit_type === 'weight' ? '计重' : '计数'}</td>
+					<td>
+						{#if u.source === 'system'}<span class="tag system">系统内置</span>
+						{:else}<span class="tag">手动建立</span>{/if}
+					</td>
+					<td>{u.alias || '-'}</td>
+					<td class="ops">
+						{#if u.source === 'system'}
+							<span class="muted">不可修改</span>
+						{:else}
+							<button onclick={() => startEdit(u)}>编辑</button>
+							<button class="danger" onclick={() => remove(u)}>删除</button>
+						{/if}
+					</td>
+				</tr>
+			{/each}
+		</tbody>
+	</table>
+</div>
 
 <style>
 	h1 { font-size: 1.4rem; }
@@ -127,9 +129,16 @@
 	.actions { display: flex; gap: 0.5rem; justify-content: flex-end; }
 	button { padding: 0.4rem 0.8rem; border: 1px solid #ccc; border-radius: 4px; background: #f5f5f5; cursor: pointer; }
 	button.primary { background: #1677ff; border-color: #1677ff; color: #fff; }
-	table { border-collapse: collapse; width: 100%; }
-	th, td { border-bottom: 1px solid #ddd; padding: 0.4rem 0.6rem; text-align: left; }
+	table { border-collapse: separate; border-spacing: 0; width: 100%; }
+	.table-card { background: #fff; border-radius: 8px; box-shadow: 0 1px 4px rgb(0 0 0 / 0.06); overflow: hidden; }
+	th { background: #f5f7fa; color: #666; font-size: 0.85rem; font-weight: 600; text-align: left; padding: 0.65rem 0.9rem; }
+	td { padding: 0.65rem 0.9rem; border-bottom: 1px solid #f0f0f0; font-size: 0.9rem; }
+	tbody tr:last-child td { border-bottom: none; }
+	tbody tr:hover td { background: #f5f9ff; }
 	.ops { white-space: nowrap; }
+	.ops button { padding: 0.25rem 0.7rem; font-size: 0.85rem; background: #fff; border: 1px solid #d9d9d9; border-radius: 4px; color: #1677ff; cursor: pointer; }
+	.ops button.danger { color: #c0392b; }
+	.ops button:hover { border-color: currentColor; }
 	.tag { padding: 0.1rem 0.5rem; border-radius: 3px; background: #f0f0f0; font-size: 0.8rem; }
 	.tag.system { background: #e6f4ff; color: #1677ff; }
 	.muted { color: #999; font-size: 0.85rem; }
