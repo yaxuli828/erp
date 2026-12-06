@@ -189,11 +189,18 @@ pub struct ImportPayload {
 }
 
 #[derive(Debug, Serialize)]
+pub struct FailedRow {
+    pub row: usize,
+    pub name: String,
+    pub alias: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Serialize)]
 pub struct ImportResult {
     pub total: usize,
     pub created: usize,
-    pub duplicated: Vec<String>,
-    pub invalid: Vec<String>,
+    pub failed: Vec<FailedRow>,
 }
 
 async fn import(
@@ -209,18 +216,28 @@ async fn import(
     let mut result = ImportResult {
         total: p.items.len(),
         created: 0,
-        duplicated: vec![],
-        invalid: vec![],
+        failed: vec![],
     };
 
     for (i, item) in p.items.iter().enumerate() {
         let name = item.name.trim().to_string();
+        let alias = item.alias.as_deref().unwrap_or("").trim().to_string();
         if name.is_empty() {
-            result.invalid.push(format!("第 {} 行：名称为空", i + 1));
+            result.failed.push(FailedRow {
+                row: i + 1,
+                name,
+                alias,
+                reason: "名称（必填）未填写".into(),
+            });
             continue;
         }
         if !seen.insert(name.clone()) {
-            result.duplicated.push(format!("第 {} 行：{name} 已存在", i + 1));
+            result.failed.push(FailedRow {
+                row: i + 1,
+                name,
+                alias,
+                reason: "单位已存在".into(),
+            });
             continue;
         }
         sqlx::query("INSERT INTO units (name, unit_type, base_rate, source, alias, created_by, updated_by)

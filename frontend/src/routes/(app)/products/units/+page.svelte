@@ -25,6 +25,8 @@
 	let importErrors = $state([]);
 	let importWarnings = $state([]);
 	let importProblems = $state([]);
+	let importFailed = $state([]);
+	let importResult = $state(null);
 
 	// 列定义：perm 为列级数据权限码；ops 为固定操作列
 	const COLUMNS = [
@@ -139,12 +141,16 @@
 		}
 	}
 
+	const failRows = $derived(importFailed.length ? importFailed : importProblems);
+
 	function resetImportFile() {
 		importFileName = '';
 		importItems = [];
 		importErrors = [];
 		importWarnings = [];
 		importProblems = [];
+		importFailed = [];
+		importResult = null;
 	}
 
 	function onDrop(e) {
@@ -161,13 +167,15 @@
 				method: 'POST',
 				body: JSON.stringify({ items: importItems })
 			});
-			showToast(`导入完成：新增 ${r.created} 条，重复 ${r.duplicated.length} 条，无效 ${r.invalid.length} 条`);
-			showImport = false;
-			importFileName = '';
-			importItems = [];
-			importErrors = [];
-			importWarnings = [];
-			importProblems = [];
+			if (!r.failed.length) {
+				showToast(`导入成功：共 ${r.created} 条`);
+				showImport = false;
+				resetImportFile();
+			} else {
+				importFailed = r.failed;
+				importResult = { created: r.created };
+				showToast(`导入完成：成功 ${r.created} 条，失败 ${r.failed.length} 条`);
+			}
 			await load();
 		} catch (e) {
 			showToast(e.message);
@@ -226,7 +234,7 @@
 	{/if}
 	<div class="btn-group">
 		{#if session.can('btn:units:import')}
-			<button onclick={() => { showImport = true; }}>单位导入</button>
+			<button onclick={() => { resetImportFile(); showImport = true; }}>单位导入</button>
 		{/if}
 		{#if session.can('btn:units:create')}
 			<button class="primary" onclick={startCreate}>新增单位</button>
@@ -300,29 +308,22 @@
 
 			{#if importFileName}
 				<div class="import-preview">
-					<span class="cb-title">预览（{importItems.length} 条可导入）</span>
-					{#each importItems.slice(0, 8) as it (it.name)}
-						<span class="tag">{it.name}{it.alias ? ' / ' + it.alias : ''}</span>
-					{/each}
-					{#if importItems.length > 8}<span class="muted">… 共 {importItems.length} 条</span>{/if}
-				</div>
-
-				<div class="import-log">
-					<span class="cb-title">校验结果</span>
-					{#if !importErrors.length && !importWarnings.length}
-						<p class="muted">未发现问题</p>
-					{/if}
-					{#each importErrors as er (er)}
-						<p class="error">{er}</p>
-					{/each}
-					{#each importWarnings as wr (wr)}
-						<p class="warn">{wr}</p>
-					{/each}
-					{#if importProblems.length}
-						<button type="button" class="tpl-btn" onclick={() => downloadProblemFile(importProblems)}>
-							下载问题商品 Excel（含失败原因，修改后可再次导入）
-						</button>
-					{/if}
+					<div class="preview-line">
+						{#if importFailed.length}
+							<span class="cb-title">导入结果：共 {importItems.length} 条，成功 {importResult?.created ?? 0} 条，失败 {importFailed.length} 条</span>
+						{:else}
+							<span class="cb-title">预览：共 {importItems.length + importErrors.length} 条，可成功 {Math.max(0, importItems.length - importWarnings.length)} 条，失败 {importErrors.length + importWarnings.length} 条</span>
+						{/if}
+						{#if failRows.length}
+							<button type="button" class="tpl-btn" onclick={() => downloadProblemFile(failRows)}>下载失败数据</button>
+						{/if}
+					</div>
+					<div class="tag-row">
+						{#each importItems.slice(0, 8) as it (it.name)}
+							<span class="tag">{it.name}{it.alias ? ' / ' + it.alias : ''}</span>
+						{/each}
+						{#if importItems.length > 8}<span class="muted">… 共 {importItems.length} 条</span>{/if}
+					</div>
 				</div>
 			{/if}
 
@@ -391,10 +392,9 @@
 	.dropzone button { margin-top: 0.5rem; padding: 0.3rem 0.8rem; border: 1px solid #ccc; border-radius: 4px; background: #fff; cursor: pointer; }
 	.import-modal { width: 640px; max-width: 94vw; max-height: 86vh; display: flex; flex-direction: column; }
 	.import-preview { margin-top: 0.8rem; }
-	.import-log { margin-top: 0.8rem; border-top: 1px solid #f0f0f0; padding-top: 0.6rem; overflow-y: auto; max-height: 32vh; }
-	.import-log p { margin: 0.15rem 0; font-size: 0.85rem; }
+	.preview-line { display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; }
+	.tag-row { margin-top: 0.4rem; }
 	.tpl-row { margin-top: 0.6rem; text-align: center; }
-	.warn { color: #d46b08; font-size: 0.85rem; }
 	.import-actions { margin-top: 1rem; }
 	.toast { position: fixed; top: 24px; left: 50%; transform: translateX(-50%); background: rgb(0 0 0 / 0.75); color: #fff; padding: 0.5rem 1.2rem; border-radius: 4px; font-size: 0.9rem; z-index: 100; }
 </style>
