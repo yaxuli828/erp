@@ -59,16 +59,33 @@ npm run dev
 
 ## API 一览
 
-| 方法 | 路径 | 说明 |
-|---|---|---|
-| GET | `/api/health` | 服务与数据库健康检查 |
-| GET | `/api/items` | 条目列表（最多 100 条） |
-| GET | `/api/items/:id` | 条目详情 |
-| POST | `/api/items` | 新建条目 `{name, description?, quantity?}` |
-| PUT | `/api/items/:id` | 更新条目（字段可选） |
-| DELETE | `/api/items/:id` | 删除条目 |
+| 方法 | 路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| GET | `/api/health` | 无 | 服务与数据库健康检查 |
+| POST | `/api/auth/login` | 无 | 登录，返回 JWT 与用户信息 |
+| GET | `/api/auth/me` | Bearer | 当前登录用户 |
+| GET | `/api/items` | Bearer | 条目列表 |
+| GET | `/api/items/:id` | Bearer | 条目详情 |
+| POST | `/api/items` | Bearer | 新建条目 `{name, description?, quantity?}` |
+| PUT | `/api/items/:id` | Bearer | 更新条目 |
+| DELETE | `/api/items/:id` | Bearer | 删除条目 |
+| GET | `/api/users` | Bearer·管理员 | 用户列表 |
+| POST | `/api/users` | Bearer·管理员 | 创建用户 `{username, password, display_name?, role?}` |
+| PUT | `/api/users/:id` | Bearer·管理员 | 修改显示名/角色/重置密码 |
 
-错误统一返回 `{"error": "..."}`，状态码语义化（400/404/500/503）。
+除 `/api/health` 和 `/api/auth/login` 外，所有接口需要请求头
+`Authorization: Bearer <token>`；未登录返回 401，权限不足返回 403。
+
+### 账号与密钥
+
+- 首次启动自动创建默认管理员 **admin / admin123**，请登录后立即修改
+- 角色：`admin`（管理员）/ `operator`（操作员）
+- 生产环境务必设置 `JWT_SECRET` 环境变量（见 `backend/.env.example`）
+
+### 前端登录
+
+访问任意页面未登录会跳转 `/login`；登录后进入后台（仪表盘 / 用户管理），
+令牌存于 localStorage，过期自动回登录页。
 
 ## 后续扩展建议
 

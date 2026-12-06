@@ -9,6 +9,8 @@ pub enum AppError {
     Database(sqlx::Error),
     NotFound(String),
     BadRequest(String),
+    Unauthorized(String),
+    Forbidden(String),
     #[allow(dead_code)]
     Internal(String),
 }
@@ -31,6 +33,8 @@ impl IntoResponse for AppError {
             }
             AppError::NotFound(msg) => (StatusCode::NOT_FOUND, msg),
             AppError::BadRequest(msg) => (StatusCode::BAD_REQUEST, msg),
+            AppError::Unauthorized(msg) => (StatusCode::UNAUTHORIZED, msg),
+            AppError::Forbidden(msg) => (StatusCode::FORBIDDEN, msg),
             AppError::Internal(msg) => {
                 tracing::error!("内部错误: {msg}");
                 (StatusCode::INTERNAL_SERVER_ERROR, "服务器内部错误".to_string())
