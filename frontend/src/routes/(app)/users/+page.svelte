@@ -2,6 +2,7 @@
 	import { goto } from '$app/navigation';
 	import { api } from '$lib/api';
 	import { session } from '$lib/session.svelte.js';
+	import PermConfig from '$lib/PermConfig.svelte';
 
 	let users = $state([]);
 	let roles = $state([]);
@@ -110,9 +111,14 @@
 		roleForm = { code: '', name: '', remark: '' };
 		showRole = true;
 	}
-	function startEditRole(r) {
+	async function startEditRole(r) {
 		roleEditId = r.id;
 		roleForm = { code: r.code, name: r.name, remark: r.remark || '' };
+		try {
+			selected = await api(`/api/roles/${r.id}/permissions`);
+		} catch {
+			selected = [];
+		}
 		showRole = true;
 	}
 	async function saveRole() {
@@ -125,11 +131,19 @@
 				});
 				showToast('角色已更新');
 			} else {
-				await api('/api/roles', {
+				const created = await api('/api/roles', {
 					method: 'POST',
 					body: JSON.stringify({ code: roleForm.code.trim(), name: roleForm.name.trim(), remark: roleForm.remark })
 				});
+				roleEditId = created.id;
 				showToast('角色已创建');
+			}
+			// 同步角色权限（admin 超管无需配置）
+			if (roleForm.code !== 'admin') {
+				await api(`/api/roles/${roleEditId || 0}/permissions`, {
+					method: 'PUT',
+					body: JSON.stringify({ codes: selected })
+				});
 			}
 			showRole = false;
 			await load();
@@ -160,11 +174,6 @@
 			showToast(e.message);
 		}
 	}
-	function togglePerm(code) {
-		selected = selected.includes(code)
-			? selected.filter((c) => c !== code)
-			: [...selected, code];
-	}
 	async function savePerms() {
 		saving = true;
 		try {
@@ -180,12 +189,6 @@
 			saving = false;
 		}
 	}
-
-	// 权限目录分组
-	const menuPerms = $derived(perms.filter((p) => p.type === 'menu'));
-	const btnPerms = $derived(perms.filter((p) => p.type === 'button'));
-	const dataPerms = $derived(perms.filter((p) => p.type === 'data'));
-	const menuParents = $derived(menuPerms.filter((p) => !p.parent_code));
 
 	load();
 </script>
@@ -323,6 +326,7 @@
 				<label>编码 *<input bind:value={roleForm.code} disabled={!!roleEditId} required /></label>
 				<label>名称 *<input bind:value={roleForm.name} required /></label>
 				<label>备注<input bind:value={roleForm.remark} /></label>
+				<PermConfig perms={perms} bind:selected />
 				<div class="actions">
 					<button type="button" onclick={() => (showRole = false)}>取消</button>
 					<button type="submit" class="primary" disabled={saving}>{saving ? '保存中…' : '保存'}</button>
@@ -337,39 +341,7 @@
 	<div class="overlay" onclick={() => (showPerm = false)}>
 		<div class="modal wide" role="dialog" aria-modal="true" onclick={(e) => e.stopPropagation()}>
 			<h2>配置权限 - {permRoleName}</h2>
-			<div class="perm-group">
-				<span class="cb-title">菜单权限</span>
-				{#each menuParents as p (p.code)}
-					<label class="cb">
-						<input type="checkbox" checked={selected.includes(p.code)} onchange={() => togglePerm(p.code)} />
-						{p.name}
-					</label>
-					{#each menuPerms.filter((c) => c.parent_code === p.code) as c (c.code)}
-						<label class="cb indent">
-							<input type="checkbox" checked={selected.includes(c.code)} onchange={() => togglePerm(c.code)} />
-							{c.name}
-						</label>
-					{/each}
-				{/each}
-			</div>
-			<div class="perm-group">
-				<span class="cb-title">按钮权限</span>
-				{#each btnPerms as p (p.code)}
-					<label class="cb">
-						<input type="checkbox" checked={selected.includes(p.code)} onchange={() => togglePerm(p.code)} />
-						{p.name}（{p.code}）
-					</label>
-				{/each}
-			</div>
-			<div class="perm-group">
-				<span class="cb-title">数据权限</span>
-				{#each dataPerms as p (p.code)}
-					<label class="cb">
-						<input type="checkbox" checked={selected.includes(p.code)} onchange={() => togglePerm(p.code)} />
-						{p.name}
-					</label>
-				{/each}
-			</div>
+			<PermConfig perms={perms} bind:selected />
 			<div class="actions">
 				<button type="button" onclick={() => (showPerm = false)}>取消</button>
 				<button type="button" class="primary" disabled={saving} onclick={savePerms}>{saving ? '保存中…' : '保存'}</button>

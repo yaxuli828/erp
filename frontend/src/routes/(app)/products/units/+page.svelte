@@ -74,6 +74,12 @@
 	let dragIndex = $state(-1);
 	let dragOver = $state(-1);
 	const visibleCols = $derived(colConfig.filter((c) => c.visible));
+	// 数据权限：列级可见性
+	const COL_KEYS = ['name', 'unit_type', 'source', 'alias', 'created_by', 'created_at', 'updated_by', 'updated_at'];
+	const colAllowed = $derived(
+		Object.fromEntries(COL_KEYS.map((k) => [k, session.can(`data:units:col:${k}`)]))
+	);
+	const shownCols = $derived(visibleCols.filter((c) => colAllowed[c.key] !== false));
 
 	// ---- 数据 ----
 	function showToast(msg) {
@@ -98,7 +104,8 @@
 	const PAGE_SIZES = [100, 300, 500, 800];
 	let pageSize = $state(100);
 	let page = $state(1);
-	const paged = $derived(visible.slice((page - 1) * pageSize, page * pageSize));
+	const pagerOk = $derived(session.can('btn:units:pager'));
+	const paged = $derived(pagerOk ? visible.slice((page - 1) * pageSize, page * pageSize) : visible);
 	const totalPages = $derived(Math.max(1, Math.ceil(visible.length / pageSize)));
 
 	async function load() {
@@ -173,6 +180,7 @@
 {#if error}<p class="error">{error}</p>{/if}
 
 <div class="toolbar">
+	{#if session.can('btn:units:search')}
 	<div class="search">
 		<input
 			placeholder="搜索单位名称 / 别名"
@@ -186,6 +194,7 @@
 			</svg>
 		</button>
 	</div>
+	{/if}
 	{#if session.can('btn:units:create')}
 		<button class="primary" onclick={startCreate}>新增单位</button>
 	{/if}
@@ -221,7 +230,7 @@
 					class="col-row"
 					class:dragging={dragIndex === i}
 					class:dragover={dragOver === i && dragIndex !== i}
-					draggable="true"
+					draggable={colAllowed[col.key] !== false}
 					ondragstart={() => (dragIndex = i)}
 					ondragover={(e) => {
 						e.preventDefault();
@@ -247,8 +256,9 @@
 						</svg>
 					</span>
 					<label class="cb">
-						<input type="checkbox" checked={col.visible} onchange={() => toggleCol(col)} />
+						<input type="checkbox" checked={col.visible && colAllowed[col.key] !== false} disabled={colAllowed[col.key] === false} onchange={() => toggleCol(col)} />
 						{COL_LABELS[col.key]}
+						{#if colAllowed[col.key] === false}<span class="muted">（无列权限）</span>{/if}
 					</label>
 				</div>
 			{/each}
@@ -264,17 +274,19 @@
 		<thead>
 			<tr>
 				<th>序号</th>
-				{#each visibleCols as col (col.key)}
+				{#each shownCols as col (col.key)}
 					<th>{COL_LABELS[col.key]}</th>
 				{/each}
 				<th>操作</th>
 				<th class="gear-th">
+					{#if session.can('btn:units:cols')}
 					<button class="gear-btn" title="列设置" onclick={() => (showCols = true)} aria-label="列设置">
 						<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
 							<circle cx="12" cy="12" r="3" />
 							<path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
 						</svg>
 					</button>
+					{/if}
 				</th>
 			</tr>
 		</thead>
@@ -282,7 +294,7 @@
 			{#each paged as u, idx (u.id)}
 				<tr>
 					<td>{(page - 1) * pageSize + idx + 1}</td>
-					{#each visibleCols as col (col.key)}
+					{#each shownCols as col (col.key)}
 						<td>{@render cell(u, col.key)}</td>
 					{/each}
 					<td class="ops">
@@ -300,6 +312,7 @@
 	</table>
 </div>
 
+{#if pagerOk}
 <div class="pager">
 	<label class="ps">
 		每页显示
@@ -315,6 +328,7 @@
 	<span class="info">第 {page} / {totalPages} 页</span>
 	<button disabled={page >= totalPages} onclick={() => page++}>下一页</button>
 </div>
+{/if}
 
 <style>
 	h1 { font-size: 1.4rem; }
