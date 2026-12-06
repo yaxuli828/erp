@@ -2,6 +2,7 @@
 	import { goto } from '$app/navigation';
 	import { api } from '$lib/api';
 	import { session } from '$lib/session.svelte.js';
+	import DataTable from '$lib/DataTable.svelte';
 	import PermConfig from '$lib/PermConfig.svelte';
 
 	let roles = $state([]);
@@ -151,8 +152,44 @@
 		}
 	}
 
+	const COLUMNS = [
+		{ key: 'code', label: '编码' },
+		{ key: 'name', label: '名称' },
+		{ key: 'remark', label: '备注' },
+		{ key: 'is_system', label: '类型' },
+		{ key: 'created_by', label: '建立人' },
+		{ key: 'created_at', label: '建立时间' },
+		{ key: 'updated_by', label: '修改人' },
+		{ key: 'updated_at', label: '最后修改时间' },
+		{ key: 'ops', label: '操作', fixedLast: true }
+	];
+
 	load();
 </script>
+
+{#snippet cell({ row, col })}
+	{#if col.key === 'code'}{row.code}
+	{:else if col.key === 'name'}{row.name}
+	{:else if col.key === 'remark'}{row.remark || '-'}
+	{:else if col.key === 'is_system'}
+		{#if row.is_system}<span class="tag system">系统内置</span>{:else}<span class="tag">手动建立</span>{/if}
+	{:else if col.key === 'created_by'}{row.created_by || '-'}
+	{:else if col.key === 'created_at'}{row.created_at || '-'}
+	{:else if col.key === 'updated_by'}{row.updated_by || '-'}
+	{:else if col.key === 'updated_at'}{row.updated_at || '-'}
+	{:else if col.key === 'ops'}
+		{#if row.is_system}
+			<button onclick={() => openPerms(row)}>配置权限</button>
+		{:else}
+			{#if session.can('btn:permission:update')}
+				<button onclick={() => startEditRole(row)}>配置权限</button>
+			{/if}
+			{#if session.can('btn:permission:delete')}
+				<button class="danger" onclick={() => deleteRole(row)}>删除</button>
+			{/if}
+		{/if}
+	{/if}
+{/snippet}
 
 <h1>角色管理</h1>
 
@@ -177,45 +214,15 @@
 	{/if}
 </div>
 
-<div class="table-card">
-	<table>
-		<thead>
-			<tr>
-				<th>序号</th><th>编码</th><th>名称</th><th>备注</th><th>类型</th>
-				<th>建立人</th><th>建立时间</th><th>修改人</th><th>最后修改时间</th><th>操作</th>
-			</tr>
-		</thead>
-		<tbody>
-			{#each paged as r, i (r.id)}
-				<tr>
-					<td>{(page - 1) * pageSize + i + 1}</td>
-					<td>{r.code}</td>
-					<td>{r.name}</td>
-					<td>{r.remark || '-'}</td>
-					<td>
-						{#if r.is_system}<span class="tag system">系统内置</span>{:else}<span class="tag">手动建立</span>{/if}
-					</td>
-					<td>{r.created_by || '-'}</td>
-					<td>{r.created_at || '-'}</td>
-					<td>{r.updated_by || '-'}</td>
-					<td>{r.updated_at || '-'}</td>
-					<td class="ops">
-						{#if r.is_system}
-							<button onclick={() => openPerms(r)}>配置权限</button>
-						{:else}
-							{#if session.can('btn:permission:update')}
-								<button onclick={() => startEditRole(r)}>配置权限</button>
-							{/if}
-							{#if session.can('btn:permission:delete')}
-								<button class="danger" onclick={() => deleteRole(r)}>删除</button>
-							{/if}
-						{/if}
-					</td>
-				</tr>
-			{/each}
-		</tbody>
-	</table>
-</div>
+<DataTable
+	columns={COLUMNS}
+	rows={paged}
+	storageKey="roles"
+	colsPerm="btn:permission:cols"
+	indexOffset={(page - 1) * pageSize}
+	emptyText="暂无角色"
+	renderCell={cell}
+/>
 
 <div class="pager">
 	<label class="per-page">每页显示
@@ -276,17 +283,6 @@
 	button { padding: 0.4rem 0.8rem; border: 1px solid #ccc; border-radius: 4px; background: #f5f5f5; cursor: pointer; }
 	button.primary { background: #1677ff; border-color: #1677ff; color: #fff; }
 	button:disabled { opacity: 0.6; cursor: default; }
-	.table-card { background: #fff; border-radius: 8px; box-shadow: 0 1px 4px rgb(0 0 0 / 0.06); overflow-x: auto; }
-	table { border-collapse: separate; border-spacing: 0; width: 100%; }
-	th { background: #f5f7fa; color: #666; font-size: 0.85rem; font-weight: 600; text-align: left; padding: 0.65rem 0.9rem; white-space: nowrap; }
-	td { padding: 0.65rem 0.9rem; border-bottom: 1px solid #f0f0f0; font-size: 0.9rem; white-space: nowrap; }
-	tbody tr:last-child td { border-bottom: none; }
-	tbody tr:nth-child(even) td { background: #fafafa; }
-	tbody tr:hover td { background: #f0f7ff; }
-	.ops { white-space: nowrap; }
-	.ops button { padding: 0.25rem 0.7rem; font-size: 0.85rem; background: #fff; border: 1px solid #d9d9d9; border-radius: 4px; color: #1677ff; cursor: pointer; }
-	.ops button.danger { color: #c0392b; }
-	.ops button:hover { border-color: currentColor; }
 	.tag { padding: 0.1rem 0.5rem; border-radius: 3px; background: #f0f0f0; font-size: 0.8rem; margin-right: 0.3rem; }
 	.tag.system { background: #e6f4ff; color: #1677ff; }
 	.muted { color: #999; font-size: 0.85rem; }

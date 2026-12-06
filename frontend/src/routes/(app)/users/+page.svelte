@@ -2,6 +2,7 @@
 	import { goto } from '$app/navigation';
 	import { api } from '$lib/api';
 	import { session } from '$lib/session.svelte.js';
+	import DataTable from '$lib/DataTable.svelte';
 
 	let users = $state([]);
 	let roles = $state([]);
@@ -108,8 +109,38 @@
 		}
 	}
 
+	const COLUMNS = [
+		{ key: 'username', label: '用户名' },
+		{ key: 'display_name', label: '显示名' },
+		{ key: 'roles', label: '角色' },
+		{ key: 'created_by', label: '建立人' },
+		{ key: 'created_at', label: '建立时间' },
+		{ key: 'updated_by', label: '修改人' },
+		{ key: 'updated_at', label: '最后修改时间' },
+		{ key: 'ops', label: '操作', fixedLast: true }
+	];
+
 	load();
 </script>
+
+{#snippet cell({ row, col })}
+	{#if col.key === 'username'}{row.username}
+	{:else if col.key === 'display_name'}{row.display_name || '-'}
+	{:else if col.key === 'roles'}
+		{#each row.roles as rc (rc)}<span class="tag">{rc}</span>{/each}
+	{:else if col.key === 'created_by'}{row.created_by || '-'}
+	{:else if col.key === 'created_at'}{row.created_at || '-'}
+	{:else if col.key === 'updated_by'}{row.updated_by || '-'}
+	{:else if col.key === 'updated_at'}{row.updated_at || '-'}
+	{:else if col.key === 'ops'}
+		{#if session.can('btn:permission:update')}
+			<button onclick={() => startEdit(row)}>编辑</button>
+		{/if}
+		{#if session.can('btn:permission:delete')}
+			<button class="danger" onclick={() => deleteUser(row)}>删除</button>
+		{/if}
+	{/if}
+{/snippet}
 
 <h1>用户管理</h1>
 
@@ -134,44 +165,15 @@
 	{/if}
 </div>
 
-<div class="table-card">
-	<table>
-		<thead>
-			<tr>
-				<th>序号</th><th>用户名</th><th>显示名</th><th>角色</th>
-				<th>建立人</th><th>建立时间</th><th>修改人</th><th>最后修改时间</th><th>操作</th>
-			</tr>
-		</thead>
-		<tbody>
-			{#each paged as u, i (u.id)}
-				<tr>
-					<td>{(page - 1) * pageSize + i + 1}</td>
-					<td>{u.username}</td>
-					<td>{u.display_name || '-'}</td>
-					<td>
-						{#each u.roles as rc (rc)}
-							<span class="tag">{rc}</span>
-						{:else}
-							<span class="muted">-</span>
-						{/each}
-					</td>
-					<td>{u.created_by || '-'}</td>
-					<td>{u.created_at || '-'}</td>
-					<td>{u.updated_by || '-'}</td>
-					<td>{u.updated_at || '-'}</td>
-					<td class="ops">
-						{#if session.can('btn:permission:update')}
-							<button onclick={() => startEditUser(u)}>编辑</button>
-						{/if}
-						{#if session.can('btn:permission:delete')}
-							<button class="danger" onclick={() => deleteUser(u)}>删除</button>
-						{/if}
-					</td>
-				</tr>
-			{/each}
-		</tbody>
-	</table>
-</div>
+<DataTable
+	columns={COLUMNS}
+	rows={paged}
+	storageKey="users"
+	colsPerm="btn:permission:cols"
+	indexOffset={(page - 1) * pageSize}
+	emptyText="暂无用户"
+	renderCell={cell}
+/>
 
 <div class="pager">
 	<label class="per-page">每页显示
@@ -229,17 +231,6 @@
 	button { padding: 0.4rem 0.8rem; border: 1px solid #ccc; border-radius: 4px; background: #f5f5f5; cursor: pointer; }
 	button.primary { background: #1677ff; border-color: #1677ff; color: #fff; }
 	button:disabled { opacity: 0.6; cursor: default; }
-	.table-card { background: #fff; border-radius: 8px; box-shadow: 0 1px 4px rgb(0 0 0 / 0.06); overflow-x: auto; }
-	table { border-collapse: separate; border-spacing: 0; width: 100%; }
-	th { background: #f5f7fa; color: #666; font-size: 0.85rem; font-weight: 600; text-align: left; padding: 0.65rem 0.9rem; white-space: nowrap; }
-	td { padding: 0.65rem 0.9rem; border-bottom: 1px solid #f0f0f0; font-size: 0.9rem; white-space: nowrap; }
-	tbody tr:last-child td { border-bottom: none; }
-	tbody tr:nth-child(even) td { background: #fafafa; }
-	tbody tr:hover td { background: #f0f7ff; }
-	.ops { white-space: nowrap; }
-	.ops button { padding: 0.25rem 0.7rem; font-size: 0.85rem; background: #fff; border: 1px solid #d9d9d9; border-radius: 4px; color: #1677ff; cursor: pointer; }
-	.ops button.danger { color: #c0392b; }
-	.ops button:hover { border-color: currentColor; }
 	.tag { padding: 0.1rem 0.5rem; border-radius: 3px; background: #f0f0f0; font-size: 0.8rem; margin-right: 0.3rem; }
 	.muted { color: #999; font-size: 0.85rem; }
 	.error { color: #c0392b; }
