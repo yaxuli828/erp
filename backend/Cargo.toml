@@ -4,6 +4,9 @@ version = "0.1.0"
 edition = "2021"
 description = "ERP backend service built with Axum + SQLx (MySQL)"
 
+[dev-dependencies]
+tower = "0.5"
+
 [dependencies]
 axum = "0.8"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal"] }

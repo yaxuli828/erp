@@ -1,17 +1,7 @@
-mod auth;
-mod db;
-mod error;
-mod routes;
-
-use sqlx::mysql::MySqlPool;
+use erp_backend::{db, routes, AppState};
 use tower_http::cors::{Any, CorsLayer};
 use tower_http::trace::TraceLayer;
 use tracing_subscriber::EnvFilter;
-
-#[derive(Clone)]
-pub struct AppState {
-    pub db: MySqlPool,
-}
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
