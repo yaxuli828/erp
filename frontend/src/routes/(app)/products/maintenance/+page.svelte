@@ -136,6 +136,10 @@
 			showToast('请选择分类');
 			return;
 		}
+		if (!editForm.unit.trim()) {
+			showToast('请选择基本单位');
+			return;
+		}
 		editSaving = true;
 		try {
 			await api(`/api/products/${editProd.id}`, {
@@ -166,6 +170,10 @@
 		}
 		if (!addForm.category_id) {
 			showToast('请选择分类');
+			return;
+		}
+		if (!addForm.unit.trim()) {
+			showToast('请选择基本单位');
 			return;
 		}
 		saving = true;
@@ -355,7 +363,7 @@
 					<label>所属分类 *
 						<Combobox items={catItems} bind:value={editForm.category_id} placeholder="搜索并选择分类" />
 					</label>
-					<label>基本单位
+					<label>基本单位 *
 						{#if unitsOk}
 							<Combobox items={editUnitItems} bind:value={editForm.unit} placeholder="搜索并选择单位" />
 						{:else}
@@ -394,7 +402,7 @@
 				<label>所属分类 *
 					<Combobox items={catItems} bind:value={addForm.category_id} placeholder="搜索并选择分类" />
 				</label>
-				<label>基本单位
+				<label>基本单位 *
 					{#if unitsOk}
 						<Combobox items={unitItems} bind:value={addForm.unit} placeholder="搜索并选择单位" />
 					{:else}

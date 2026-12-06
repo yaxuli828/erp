@@ -428,7 +428,8 @@ async function handle(req, res, url, body) {
 		const [dup] = await pool.query('SELECT id FROM products WHERE name = ? AND category_id = ?', [name, cid]);
 		if (dup.length) throw new ApiError(400, `该分类下已存在同名商品「${name}」`);
 		const unit = String(body.unit ?? '').trim();
-		if (unit) {
+		if (!unit) throw new ApiError(400, '基本单位不能为空');
+		{
 			const [u] = await pool.query('SELECT unit_type FROM units WHERE name = ?', [unit]);
 			if (!u.length) throw new ApiError(400, `单位「${unit}」不存在，请先在单位维护中添加`);
 			const want = type === 'weight' ? 'weight' : 'count';
@@ -484,7 +485,8 @@ async function handle(req, res, url, body) {
 			const [dup] = await pool.query('SELECT id FROM products WHERE name = ? AND category_id = ? AND id <> ?', [name, cid, id]);
 			if (dup.length) throw new ApiError(400, `该分类下已存在同名商品「${name}」`);
 			const unit = String(body.unit ?? '').trim();
-			if (unit) {
+			if (!unit) throw new ApiError(400, '基本单位不能为空');
+			{
 				const [u] = await pool.query('SELECT unit_type FROM units WHERE name = ?', [unit]);
 				if (!u.length) throw new ApiError(400, `单位「${unit}」不存在，请先在单位维护中添加`);
 				if (u[0].unit_type !== (type === 'weight' ? 'weight' : 'count')) {

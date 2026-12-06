@@ -158,6 +158,10 @@ async function main() {
 		check('商品编辑成功', r.status === 200 && r.data.name === '计重品改名', r.data);
 		r = await api('PUT', `/api/products/${prodId}`, { name: '计重品改名', category_id: gen.id, unit: '个' });
 		check('编辑单位不匹配被拒', r.status === 400);
+		r = await api('POST', '/api/products', { name: '无单位商品', category_id: gen.id, product_type: 'count' });
+		check('缺基本单位创建被拒', r.status === 400);
+		r = await api('PUT', `/api/products/${prodId}`, { name: '计重品改名', category_id: gen.id });
+		check('缺基本单位编辑被拒', r.status === 400);
 		r = await api('GET', `/api/products/${prodId}`);
 		check('按 id 读取商品', r.status === 200 && r.data.code === 'SP0000000001');
 		r = await api('POST', '/api/products', {
@@ -176,7 +180,7 @@ async function main() {
 		const multiId = r.data[0].id;
 		r = await api('GET', `/api/products/${multiId}`);
 		check('按 id 回读全部条码', r.status === 200 && r.data.barcodes.join(',') === 'BC001,BC002,BC003', r.data);
-		r = await api('PUT', `/api/products/${multiId}`, { name: '多条码商品改', category_id: zi.id, barcode: '', barcodes: ['BC009'] });
+		r = await api('PUT', `/api/products/${multiId}`, { name: '多条码商品改', category_id: zi.id, unit: '个', barcode: '', barcodes: ['BC009'] });
 		check('编辑后条码整体替换', r.status === 200 && r.data.barcode === 'BC009' && r.data.extra_count === 0, r.data);
 
 		// ---- 用户 ----

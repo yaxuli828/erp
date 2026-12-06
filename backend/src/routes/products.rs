@@ -203,7 +203,10 @@ async fn create(
         .filter(|s| !s.is_empty())
         .unwrap_or("")
         .to_string();
-    if !unit.is_empty() {
+    if unit.is_empty() {
+        return Err(AppError::BadRequest("基本单位不能为空".into()));
+    }
+    {
         let u: Option<(String,)> = sqlx::query_as("SELECT unit_type FROM units WHERE name = ?")
             .bind(&unit)
             .fetch_optional(&state.db)
@@ -329,7 +332,10 @@ async fn update(
         .filter(|s| !s.is_empty())
         .unwrap_or("")
         .to_string();
-    if !unit.is_empty() {
+    if unit.is_empty() {
+        return Err(AppError::BadRequest("基本单位不能为空".into()));
+    }
+    {
         let u: Option<(String,)> = sqlx::query_as("SELECT unit_type FROM units WHERE name = ?")
             .bind(&unit)
             .fetch_optional(&state.db)
