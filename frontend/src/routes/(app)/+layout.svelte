@@ -45,8 +45,18 @@
 				</div>
 			</div>
 		{/if}
-		{#if session.can('menu:permission')}
-			<a href="/users" class:active={page.url.pathname === '/users'}>权限管理</a>
+		{#if session.can('menu:permission') || session.can('menu:permission:users') || session.can('menu:permission:roles')}
+			<div class="menu" class:active={page.url.pathname === '/users' || page.url.pathname === '/roles'}>
+				<span>权限管理</span>
+				<div class="dropdown">
+					{#if session.can('menu:permission:users')}
+						<a href="/users" class:active={page.url.pathname === '/users'}>用户管理</a>
+					{/if}
+					{#if session.can('menu:permission:roles')}
+						<a href="/roles" class:active={page.url.pathname === '/roles'}>角色管理</a>
+					{/if}
+				</div>
+			</div>
 		{/if}
 		<span class="spacer"></span>
 		<span class="who">{user.display_name || user.username}（{user.role === 'admin' ? '管理员' : '操作员'}）</span>

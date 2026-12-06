@@ -21,6 +21,10 @@ pub struct UserOut {
     pub display_name: String,
     pub role: String,
     pub roles: Vec<String>,
+    pub created_by: String,
+    pub updated_by: String,
+    pub created_at: Option<String>,
+    pub updated_at: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -55,17 +59,26 @@ async fn user_role_codes(state: &AppState, user_id: i64) -> AppResult<Vec<String
 }
 
 async fn to_out(state: &AppState, id: i64) -> AppResult<UserOut> {
-    let row: (i64, String, String, String) =
-        sqlx::query_as("SELECT id, username, display_name, role FROM users WHERE id = ?")
-            .bind(id)
-            .fetch_optional(&state.db)
-            .await?
-            .ok_or_else(|| AppError::NotFound(format!("用户 {id} 不存在")))?;
+    let row: (i64, String, String, String, String, String, Option<String>, Option<String>) =
+        sqlx::query_as(
+            "SELECT id, username, display_name, role, created_by, updated_by,
+                    DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%s') AS created_at,
+                    DATE_FORMAT(updated_at, '%Y-%m-%dT%H:%i:%s') AS updated_at
+             FROM users WHERE id = ?",
+        )
+        .bind(id)
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("用户 {id} 不存在")))?;
     Ok(UserOut {
         id: row.0,
         username: row.1,
         display_name: row.2,
         role: row.3,
+        created_by: row.4,
+        updated_by: row.5,
+        created_at: row.6,
+        updated_at: row.7,
         roles: user_role_codes(state, id).await?,
     })
 }
@@ -73,10 +86,15 @@ async fn to_out(state: &AppState, id: i64) -> AppResult<UserOut> {
 /// GET /api/users —— 用户列表（需权限管理菜单权限）
 async fn list(auth: AuthUser, State(state): State<AppState>) -> AppResult<Json<Vec<UserOut>>> {
     require_perm(&auth, &state.db, "menu:permission").await?;
-    let rows: Vec<(i64, String, String, String)> =
-        sqlx::query_as("SELECT id, username, display_name, role FROM users ORDER BY id")
-            .fetch_all(&state.db)
-            .await?;
+    let rows: Vec<(i64, String, String, String, String, String, Option<String>, Option<String>)> =
+        sqlx::query_as(
+            "SELECT id, username, display_name, role, created_by, updated_by,
+                    DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%s') AS created_at,
+                    DATE_FORMAT(updated_at, '%Y-%m-%dT%H:%i:%s') AS updated_at
+             FROM users ORDER BY id",
+        )
+        .fetch_all(&state.db)
+        .await?;
     let mut out = Vec::with_capacity(rows.len());
     for r in rows {
         out.push(UserOut {
@@ -84,6 +102,10 @@ async fn list(auth: AuthUser, State(state): State<AppState>) -> AppResult<Json<V
             username: r.1,
             display_name: r.2,
             role: r.3,
+            created_by: r.4,
+            updated_by: r.5,
+            created_at: r.6,
+            updated_at: r.7,
             roles: user_role_codes(&state, r.0).await?,
         });
     }
@@ -131,12 +153,15 @@ async fn create(
     let hash = hash_password(&payload.password)?;
     let mut tx = state.db.begin().await?;
     let id = sqlx::query(
-        "INSERT INTO users (username, password_hash, display_name, role) VALUES (?, ?, ?, ?)",
+        "INSERT INTO users (username, password_hash, display_name, role, created_by, updated_by)
+         VALUES (?, ?, ?, ?, ?, ?)",
     )
     .bind(&username)
     .bind(hash)
     .bind(payload.display_name.as_deref().unwrap_or(""))
     .bind(legacy_role)
+    .bind(&auth.username)
+    .bind(&auth.username)
     .execute(&mut *tx)
     .await?
     .last_insert_id() as i64;
@@ -236,6 +261,11 @@ async fn update(
             .execute(&state.db)
             .await?;
     }
+    sqlx::query("UPDATE users SET updated_by = ? WHERE id = ?")
+        .bind(&auth.username)
+        .bind(id)
+        .execute(&state.db)
+        .await?;
 
     Ok(Json(to_out(&state, id).await?))
 }

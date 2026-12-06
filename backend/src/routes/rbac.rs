@@ -116,6 +116,10 @@ pub struct RoleRow {
     pub name: String,
     pub remark: String,
     pub is_system: bool,
+    pub created_by: String,
+    pub updated_by: String,
+    pub created_at: Option<String>,
+    pub updated_at: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -130,7 +134,10 @@ pub struct RoleInput {
 async fn roles(auth: AuthUser, State(state): State<AppState>) -> AppResult<Json<Vec<RoleRow>>> {
     require_perm(&auth, &state.db, "menu:permission").await?;
     let rows = sqlx::query_as::<_, RoleRow>(
-        "SELECT id, code, name, remark, is_system FROM roles ORDER BY id",
+        "SELECT id, code, name, remark, is_system, created_by, updated_by,
+                DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%s') AS created_at,
+                DATE_FORMAT(updated_at, '%Y-%m-%dT%H:%i:%s') AS updated_at
+         FROM roles ORDER BY id",
     )
     .fetch_all(&state.db)
     .await?;
@@ -156,13 +163,17 @@ async fn create_role(
     if exists.is_some() {
         return Err(AppError::BadRequest(format!("角色编码 {code} 已存在")));
     }
-    let id = sqlx::query("INSERT INTO roles (code, name, remark) VALUES (?, ?, ?)")
-        .bind(&code)
-        .bind(&name)
-        .bind(p.remark.as_deref().unwrap_or(""))
-        .execute(&state.db)
-        .await?
-        .last_insert_id() as i64;
+    let id = sqlx::query(
+        "INSERT INTO roles (code, name, remark, created_by, updated_by) VALUES (?, ?, ?, ?, ?)",
+    )
+    .bind(&code)
+    .bind(&name)
+    .bind(p.remark.as_deref().unwrap_or(""))
+    .bind(&auth.username)
+    .bind(&auth.username)
+    .execute(&state.db)
+    .await?
+    .last_insert_id() as i64;
     Ok(Json(get_role(&state.db, id).await?))
 }
 
@@ -182,9 +193,10 @@ async fn update_role(
     if name.is_empty() {
         return Err(AppError::BadRequest("名称不能为空".into()));
     }
-    sqlx::query("UPDATE roles SET name = ?, remark = ? WHERE id = ?")
+    sqlx::query("UPDATE roles SET name = ?, remark = ?, updated_by = ? WHERE id = ?")
         .bind(&name)
         .bind(p.remark.as_deref().unwrap_or(""))
+        .bind(&auth.username)
         .bind(id)
         .execute(&state.db)
         .await?;
@@ -300,7 +312,10 @@ async fn set_role_perms(
 
 async fn get_role(db: &MySqlPool, id: i64) -> AppResult<RoleRow> {
     sqlx::query_as::<_, RoleRow>(
-        "SELECT id, code, name, remark, is_system FROM roles WHERE id = ?",
+        "SELECT id, code, name, remark, is_system, created_by, updated_by,
+                DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%s') AS created_at,
+                DATE_FORMAT(updated_at, '%Y-%m-%dT%H:%i:%s') AS updated_at
+         FROM roles WHERE id = ?",
     )
     .bind(id)
     .fetch_optional(db)
