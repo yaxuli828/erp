@@ -472,12 +472,12 @@
 	.modal input, .modal select { padding: 0.45rem; border: 1px solid #ccc; border-radius: 4px; }
 	.modal input:focus, .modal select:focus { outline: none; border-color: #1677ff; }
 	.modal .actions { display: flex; gap: 0.5rem; justify-content: flex-end; margin-top: 0.8rem; }
-	.bc-group { border: 1px dashed #d9d9d9; border-radius: 4px; padding: 0.5rem; margin-bottom: 0.6rem; display: flex; flex-direction: column; gap: 0.4rem; }
-	.bc-title { font-size: 0.85rem; color: #666; }
-	.bc-row { display: flex; gap: 0.4rem; align-items: center; }
-	.bc-row input { flex: 1; padding: 0.45rem; border: 1px solid #ccc; border-radius: 4px; }
+	.bc-group { display: flex; flex-direction: column; }
+	.bc-title { display: block; font-size: 0.85rem; color: #666; margin-bottom: 0.6rem; }
+	.bc-row { display: flex; gap: 0.5rem; align-items: center; margin-bottom: 0.6rem; }
+	.bc-row input { flex: 1; width: 100%; padding: 0.45rem; border: 1px solid #ccc; border-radius: 4px; }
 	.bc-row input:focus { outline: none; border-color: #1677ff; }
-	.bc-row button { padding: 0.2rem 0.5rem; font-size: 0.75rem; }
+	.bc-row button { padding: 0.4rem 0.7rem; border: 1px solid #ccc; border-radius: 4px; background: #fff; color: #c0392b; cursor: pointer; }
 	.bc-add { align-self: flex-start; padding: 0.2rem 0.6rem; font-size: 0.8rem; color: #1677ff; border-color: #91caff; background: #fff; }
 	.bc-more { color: #999; font-size: 0.78rem; margin-left: 0.25rem; }
 	.toast { position: fixed; top: 24px; left: 50%; transform: translateX(-50%); background: rgb(0 0 0 / 0.75); color: #fff; padding: 0.5rem 1.2rem; border-radius: 4px; font-size: 0.9rem; z-index: 100; }
