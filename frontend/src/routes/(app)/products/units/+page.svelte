@@ -260,6 +260,7 @@
 	<table>
 		<thead>
 			<tr>
+				<th>序号</th>
 				{#each visibleCols as col (col.key)}
 					<th>{COL_LABELS[col.key]}</th>
 				{/each}
@@ -275,8 +276,9 @@
 			</tr>
 		</thead>
 		<tbody>
-			{#each paged as u (u.id)}
+			{#each paged as u, idx (u.id)}
 				<tr>
+					<td>{(page - 1) * pageSize + idx + 1}</td>
 					{#each visibleCols as col (col.key)}
 						<td>{@render cell(u, col.key)}</td>
 					{/each}
