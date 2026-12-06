@@ -1,0 +1,43 @@
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use serde_json::json;
+
+/// 统一的应用错误类型，自动转换为 JSON 错误响应
+#[derive(Debug)]
+pub enum AppError {
+    Database(sqlx::Error),
+    NotFound(String),
+    BadRequest(String),
+    #[allow(dead_code)]
+    Internal(String),
+}
+
+impl From<sqlx::Error> for AppError {
+    fn from(e: sqlx::Error) -> Self {
+        AppError::Database(e)
+    }
+}
+
+impl IntoResponse for AppError {
+    fn into_response(self) -> Response {
+        let (status, message) = match self {
+            AppError::Database(e) => {
+                tracing::error!("数据库错误: {e}");
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "数据库操作失败".to_string(),
+                )
+            }
+            AppError::NotFound(msg) => (StatusCode::NOT_FOUND, msg),
+            AppError::BadRequest(msg) => (StatusCode::BAD_REQUEST, msg),
+            AppError::Internal(msg) => {
+                tracing::error!("内部错误: {msg}");
+                (StatusCode::INTERNAL_SERVER_ERROR, "服务器内部错误".to_string())
+            }
+        };
+        (status, Json(json!({ "error": message }))).into_response()
+    }
+}
+
+pub type AppResult<T> = Result<T, AppError>;
