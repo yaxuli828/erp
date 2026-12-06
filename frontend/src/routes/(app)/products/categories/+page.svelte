@@ -108,7 +108,7 @@
 </script>
 
 {#snippet node(c)}
-		<div class="tnode" style="padding-left: ${(c.level - 1) * 1.2 + 0.6}rem">
+		<div class="tnode lv{c.level}">
 			{#if hasKids(c)}
 				<button
 					type="button"
@@ -245,6 +245,9 @@
 	.left-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.5rem; }
 	.cb-title { font-size: 0.85rem; color: #333; font-weight: 600; }
 	.tree { max-height: 62vh; overflow-y: auto; }
+	.tnode.lv1 { margin-left: 0; }
+	.tnode.lv2 { margin-left: 12px; }
+	.tnode.lv3 { margin-left: 24px; }
 	.tnode { display: flex; align-items: center; gap: 0.4rem; padding-top: 0.35rem; padding-bottom: 0.35rem; padding-right: 0.4rem; font-size: 0.88rem; color: #333; cursor: pointer; border-radius: 0; }
 	.ttoggle { background: none; border: none; padding: 0; margin-right: 0.35rem; cursor: pointer; color: #666; display: flex; align-items: center; flex-shrink: 0; }
 	.ttoggle:hover { color: #1677ff; }
