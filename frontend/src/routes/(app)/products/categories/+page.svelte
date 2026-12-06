@@ -7,7 +7,6 @@
 	let error = $state('');
 	let toast = $state('');
 	let toastTimer = null;
-	let selected = $state(0);
 	let saving = $state(false);
 
 	let showCat = $state(false);
@@ -89,7 +88,6 @@
 			await api(`/api/categories/${delTarget.id}`, { method: 'DELETE' });
 			showToast('分类已删除');
 			showDel = false;
-			if (selected === delTarget.id) selected = 0;
 			await load();
 		} catch (e) {
 			showToast(e.message);
@@ -104,12 +102,7 @@
 </script>
 
 {#snippet node(c)}
-		<div
-			class="tnode"
-			class:on={selected === c.id}
-			style="padding-left: ${(c.level - 1) * 0.9 + 0.6}rem"
-			onclick={() => (selected = c.id)}
-		>
+		<div class="tnode" style="padding-left: ${(c.level - 1) * 0.9 + 0.6}rem">
 			<span class="tname">{c.name}</span>
 			<span class="tacts">
 				{#if c.level < 3 && session.can('btn:categories:create')}
@@ -225,7 +218,6 @@
 	.tree { max-height: 62vh; overflow-y: auto; }
 	.tnode { display: flex; align-items: center; justify-content: space-between; gap: 0.4rem; padding-top: 0.35rem; padding-bottom: 0.35rem; padding-right: 0.4rem; font-size: 0.88rem; color: #333; cursor: pointer; border-radius: 0; }
 	.tnode:hover { background: #f5f5f5; }
-	.tnode.on { background: #ececec; }
 	.tname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.tacts { display: flex; gap: 0.25rem; flex-shrink: 0; }
 	.tacts button { padding: 0.05rem 0.35rem; font-size: 0.75rem; border: 1px solid #d9d9d9; border-radius: 3px; background: #fff; color: #1677ff; cursor: pointer; }
