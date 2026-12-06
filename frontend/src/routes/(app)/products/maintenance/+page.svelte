@@ -183,7 +183,7 @@
 		{ key: 'name', label: '商品名称' },
 		{ key: 'category_name', label: '分类' },
 		{ key: 'product_type', label: '类型' },
-		{ key: 'unit', label: '单位' },
+		{ key: 'unit', label: '基本单位' },
 		{ key: 'spec', label: '规格' },
 		{ key: 'barcode', label: '条码' },
 		{ key: 'created_by', label: '建立人' },
@@ -336,7 +336,7 @@
 					<label>所属分类 *
 						<Combobox items={catItems} bind:value={editForm.category_id} placeholder="搜索并选择分类" />
 					</label>
-					<label>计量单位
+					<label>基本单位
 						{#if unitsOk}
 							<Combobox items={editUnitItems} bind:value={editForm.unit} placeholder="搜索并选择单位" />
 						{:else}
@@ -365,7 +365,7 @@
 				<label>所属分类 *
 					<Combobox items={catItems} bind:value={addForm.category_id} placeholder="搜索并选择分类" />
 				</label>
-				<label>计量单位
+				<label>基本单位
 					{#if unitsOk}
 						<Combobox items={unitItems} bind:value={addForm.unit} placeholder="搜索并选择单位" />
 					{:else}
