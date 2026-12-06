@@ -126,6 +126,16 @@
 		showDel = true;
 	}
 
+	function closeCat() {
+		showCat = false;
+		toast = '';
+	}
+
+	function closeDel() {
+		showDel = false;
+		toast = '';
+	}
+
 	async function saveCat() {
 		if (!catForm.name.trim()) {
 			showToast('分类名称不能为空');
@@ -316,7 +326,7 @@
 {/if}
 
 {#if showCat}
-	<div class="overlay" onclick={() => (showCat = false)}>
+	<div class="overlay" onclick={closeCat}>
 		<div class="modal" role="dialog" aria-modal="true" onclick={(e) => e.stopPropagation()}>
 			{#if toast}<div class="toast" role="alert">{toast}</div>{/if}
 			<h2>{catEditId ? '分类改名' : catForm.parent_id ? '新增子分类' : '新增一级分类'}</h2>
@@ -326,7 +336,7 @@
 				{/if}
 				<label>分类名称 *<input bind:value={catForm.name} autocomplete="off" /></label>
 				<div class="actions">
-					<button type="button" onclick={() => (showCat = false)}>取消</button>
+					<button type="button" onclick={closeCat}>取消</button>
 					<button type="submit" class="primary" disabled={saving}>{saving ? '保存中…' : '保存'}</button>
 				</div>
 			</form>
@@ -335,13 +345,13 @@
 {/if}
 
 {#if showDel}
-	<div class="overlay" onclick={() => (showDel = false)}>
+	<div class="overlay" onclick={closeDel}>
 		<div class="modal" role="dialog" aria-modal="true" onclick={(e) => e.stopPropagation()}>
 			{#if toast}<div class="toast" role="alert">{toast}</div>{/if}
 			<h2>删除分类</h2>
 			<p>确定删除分类「{delTarget?.name}」吗？</p>
 			<div class="actions">
-				<button type="button" onclick={() => (showDel = false)}>取消</button>
+				<button type="button" onclick={closeDel}>取消</button>
 				<button type="button" class="danger" onclick={confirmDelete}>删除</button>
 			</div>
 		</div>

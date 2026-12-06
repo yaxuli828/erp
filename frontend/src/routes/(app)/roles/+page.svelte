@@ -76,6 +76,16 @@
 		showRole = true;
 	}
 
+	function closeRole() {
+		showRole = false;
+		toast = '';
+	}
+
+	function closePerm() {
+		showPerm = false;
+		toast = '';
+	}
+
 	async function saveRole() {
 		if (!roleForm.code.trim()) {
 			showToast('角色编码不能为空');
@@ -245,7 +255,7 @@
 </div>
 
 {#if showRole}
-	<div class="overlay" onclick={() => (showRole = false)}>
+	<div class="overlay" onclick={closeRole}>
 		<div class="modal xwide" role="dialog" aria-modal="true" onclick={(e) => e.stopPropagation()}>
 			{#if toast}<div class="toast" role="alert">{toast}</div>{/if}>
 			<h2>{roleEditId ? '配置权限' : '新增角色'}</h2>
@@ -257,7 +267,7 @@
 				</div>
 				<PermConfig perms={perms} bind:states />
 				<div class="actions">
-					<button type="button" onclick={() => (showRole = false)}>取消</button>
+					<button type="button" onclick={closeRole}>取消</button>
 					<button type="submit" class="primary" disabled={saving}>{saving ? '保存中…' : '保存'}</button>
 				</div>
 			</form>
@@ -266,14 +276,14 @@
 {/if}
 
 {#if showPerm}
-	<div class="overlay" onclick={() => (showPerm = false)}>
+	<div class="overlay" onclick={closePerm}>
 		<div class="modal xwide" role="dialog" aria-modal="true" onclick={(e) => e.stopPropagation()}>
 			{#if toast}<div class="toast" role="alert">{toast}</div>{/if}>
 			<h2>配置权限 - {permRoleName}</h2>
 			{#if permAdmin}<p class="muted" style="margin: -0.4rem 0 0.8rem;">超级管理员默认拥有全部权限，不可配置</p>{/if}
 			<PermConfig perms={perms} bind:states disabled={permAdmin} />
 			<div class="actions">
-				<button type="button" onclick={() => (showPerm = false)}>取消</button>
+				<button type="button" onclick={closePerm}>取消</button>
 				{#if !permAdmin}
 					<button type="button" class="primary" disabled={saving} onclick={savePerms}>{saving ? '保存中…' : '保存'}</button>
 				{/if}

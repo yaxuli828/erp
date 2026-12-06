@@ -80,6 +80,11 @@
 		showForm = true;
 	}
 
+	function closeForm() {
+		showForm = false;
+		toast = '';
+	}
+
 	async function save() {
 		if (!form.name.trim()) {
 			showToast('名称不能为空');
@@ -227,7 +232,7 @@
 {/if}
 
 {#if showForm}
-	<div class="overlay" onclick={() => (showForm = false)}>
+	<div class="overlay" onclick={closeForm}>
 		<div class="modal" role="dialog" aria-modal="true" onclick={(e) => e.stopPropagation()}>
 			{#if toast}<div class="toast" role="alert">{toast}</div>{/if}
 			<h2>{editId ? '编辑单位' : '新增单位'}</h2>
@@ -235,7 +240,7 @@
 				<label>名称 *<input bind:value={form.name} autocomplete="off" /></label>
 				<label>别名<input bind:value={form.alias} autocomplete="off" /></label>
 				<div class="actions">
-					<button type="button" onclick={() => (showForm = false)}>取消</button>
+					<button type="button" onclick={closeForm}>取消</button>
 					<button type="submit" class="primary" disabled={saving}>{saving ? '保存中…' : '保存'}</button>
 				</div>
 			</form>

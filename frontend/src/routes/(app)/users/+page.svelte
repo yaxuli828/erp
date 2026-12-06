@@ -137,6 +137,11 @@
 		showUser = true;
 	}
 
+	function closeUser() {
+		showUser = false;
+		toast = '';
+	}
+
 	async function saveUser() {
 		if (!userForm.username.trim()) {
 			showToast('用户名不能为空');
@@ -288,7 +293,7 @@
 {/if}
 
 {#if showUser}
-	<div class="overlay" onclick={() => (showUser = false)}>
+	<div class="overlay" onclick={closeUser}>
 		<div class="modal" role="dialog" aria-modal="true" onclick={(e) => e.stopPropagation()}>
 			{#if toast}<div class="toast" role="alert">{toast}</div>{/if}
 			<h2>{userEditId ? '编辑用户' : '新增用户'}</h2>
@@ -313,7 +318,7 @@
 					</div>
 				</div>
 				<div class="actions">
-					<button type="button" onclick={() => (showUser = false)}>取消</button>
+					<button type="button" onclick={closeUser}>取消</button>
 					<button type="submit" class="primary" disabled={saving}>{saving ? '保存中…' : '保存'}</button>
 				</div>
 			</form>
