@@ -29,7 +29,15 @@
 
 	function doSearch() {
 		applied = query;
+		page = 1;
 	}
+
+	const PAGE_SIZE = 10;
+	let page = $state(1);
+	const paged = $derived(
+		visible.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
+	);
+	const totalPages = $derived(Math.max(1, Math.ceil(visible.length / PAGE_SIZE)));
 
 	async function load() {
 		try {
@@ -131,7 +139,7 @@
 			<tr><th>名称</th><th>类型</th><th>来源</th><th>别名</th><th>建立人</th><th>建立时间</th><th>修改人</th><th>最后修改时间</th><th>操作</th></tr>
 		</thead>
 		<tbody>
-			{#each visible as u (u.id)}
+			{#each paged as u (u.id)}
 				<tr>
 					<td>{u.name}</td>
 					<td>{u.unit_type === 'weight' ? '计重' : '计数'}</td>
@@ -158,6 +166,13 @@
 	</table>
 </div>
 
+<div class="pager">
+	<span class="total">共 {visible.length} 条</span>
+	<button disabled={page <= 1} onclick={() => page--}>上一页</button>
+	<span class="info">第 {page} / {totalPages} 页</span>
+	<button disabled={page >= totalPages} onclick={() => page++}>下一页</button>
+</div>
+
 <style>
 	h1 { font-size: 1.4rem; }
 	.toolbar { display: flex; gap: 0.8rem; align-items: center; justify-content: space-between; margin-bottom: 1rem; }
@@ -178,6 +193,10 @@
 		align-items: center;
 	}
 	.search-btn:hover { color: #1677ff; }
+	.pager { display: flex; gap: 0.6rem; align-items: center; justify-content: flex-end; margin-top: 0.8rem; }
+	.pager button { padding: 0.3rem 0.8rem; border: 1px solid #d9d9d9; border-radius: 4px; background: #fff; cursor: pointer; }
+	.pager button:disabled { color: #bbb; cursor: default; }
+	.pager .total, .pager .info { font-size: 0.85rem; color: #666; }
 	.overlay { position: fixed; inset: 0; background: rgb(0 0 0 / 0.35); display: flex; align-items: center; justify-content: center; z-index: 50; }
 	.modal { background: #fff; border-radius: 8px; padding: 1.2rem 1.4rem; width: 360px; max-width: 92vw; box-shadow: 0 4px 20px rgb(0 0 0 / 0.18); }
 	.modal h2 { font-size: 1rem; margin: 0 0 0.9rem; }
