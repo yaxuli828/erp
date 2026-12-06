@@ -137,7 +137,16 @@
 <div class="table-card">
 	<table>
 		<thead>
-			<tr><th>名称</th><th>类型</th><th>来源</th><th>别名</th><th>建立人</th><th>建立时间</th><th>修改人</th><th>最后修改时间</th><th>操作</th></tr>
+			<tr><th>名称</th><th>类型</th><th>来源</th><th>别名</th><th>建立人</th><th>建立时间</th><th>修改人</th><th>最后修改时间</th><th>操作</th>
+				<th class="gear-th">
+					<button class="gear-btn" title="设置" onclick={() => showToast('列设置功能开发中')} aria-label="设置">
+						<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+							<circle cx="12" cy="12" r="3" />
+							<path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+						</svg>
+					</button>
+				</th>
+			</tr>
 		</thead>
 		<tbody>
 			{#each paged as u (u.id)}
@@ -221,6 +230,9 @@
 	table { border-collapse: separate; border-spacing: 0; width: 100%; }
 	.table-card { background: #fff; border-radius: 8px; box-shadow: 0 1px 4px rgb(0 0 0 / 0.06); overflow-x: auto; }
 	th { background: #f5f7fa; color: #666; font-size: 0.85rem; font-weight: 600; text-align: left; padding: 0.65rem 0.9rem; white-space: nowrap; }
+	.gear-th { width: 44px; }
+	.gear-btn { background: none; border: none; padding: 2px; cursor: pointer; color: #999; display: flex; margin-left: auto; }
+	.gear-btn:hover { color: #1677ff; }
 	td { padding: 0.65rem 0.9rem; border-bottom: 1px solid #f0f0f0; font-size: 0.9rem; white-space: nowrap; }
 	tbody tr:last-child td { border-bottom: none; }
 	tbody tr:nth-child(even) td { background: #fafafa; }
