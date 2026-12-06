@@ -23,7 +23,7 @@
 	let showPerm = $state(false);
 	let permRoleId = $state(0);
 	let permRoleName = $state('');
-	let selected = $state([]);
+	let states = $state({});
 
 	let saving = $state(false);
 
@@ -115,9 +115,9 @@
 		roleEditId = r.id;
 		roleForm = { code: r.code, name: r.name, remark: r.remark || '' };
 		try {
-			selected = await api(`/api/roles/${r.id}/permissions`);
+			states = await api(`/api/roles/${r.id}/permissions`);
 		} catch {
-			selected = [];
+			states = {};
 		}
 		showRole = true;
 	}
@@ -142,7 +142,7 @@
 			if (roleForm.code !== 'admin') {
 				await api(`/api/roles/${roleEditId || 0}/permissions`, {
 					method: 'PUT',
-					body: JSON.stringify({ codes: selected })
+					body: JSON.stringify({ states })
 				});
 			}
 			showRole = false;
@@ -168,7 +168,7 @@
 		permRoleId = r.id;
 		permRoleName = r.name;
 		try {
-			selected = await api(`/api/roles/${r.id}/permissions`);
+			states = await api(`/api/roles/${r.id}/permissions`);
 			showPerm = true;
 		} catch (e) {
 			showToast(e.message);
@@ -179,7 +179,7 @@
 		try {
 			await api(`/api/roles/${permRoleId}/permissions`, {
 				method: 'PUT',
-				body: JSON.stringify({ codes: selected })
+				body: JSON.stringify({ states })
 			});
 			showToast('权限已保存');
 			showPerm = false;
@@ -328,7 +328,7 @@
 					<label>名称 *<input bind:value={roleForm.name} required /></label>
 					<label>备注<input bind:value={roleForm.remark} /></label>
 				</div>
-				<PermConfig perms={perms} bind:selected />
+				<PermConfig perms={perms} bind:states />
 				<div class="actions">
 					<button type="button" onclick={() => (showRole = false)}>取消</button>
 					<button type="submit" class="primary" disabled={saving}>{saving ? '保存中…' : '保存'}</button>
@@ -343,7 +343,7 @@
 	<div class="overlay" onclick={() => (showPerm = false)}>
 		<div class="modal xwide" role="dialog" aria-modal="true" onclick={(e) => e.stopPropagation()}>
 			<h2>配置权限 - {permRoleName}</h2>
-			<PermConfig perms={perms} bind:selected />
+			<PermConfig perms={perms} bind:states />
 			<div class="actions">
 				<button type="button" onclick={() => (showPerm = false)}>取消</button>
 				<button type="button" class="primary" disabled={saving} onclick={savePerms}>{saving ? '保存中…' : '保存'}</button>

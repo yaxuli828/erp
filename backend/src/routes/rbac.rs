@@ -2,6 +2,7 @@ use axum::extract::{Path, State};
 use axum::routing::get;
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use sqlx::mysql::MySqlPool;
 
 use crate::auth::AuthUser;
@@ -29,8 +30,8 @@ pub async fn load_user_perms(db: &MySqlPool, user_id: i64) -> AppResult<(bool, V
     .await?;
     let is_admin = admin.is_some();
 
-    let rows: Vec<(String,)> = sqlx::query_as(
-        "SELECT DISTINCT p.code FROM user_roles ur
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT p.code, rp.state FROM user_roles ur
          JOIN role_permissions rp ON rp.role_id = ur.role_id
          JOIN permissions p ON p.id = rp.permission_id
          WHERE ur.user_id = ?",
@@ -38,7 +39,18 @@ pub async fn load_user_perms(db: &MySqlPool, user_id: i64) -> AppResult<(bool, V
     .bind(user_id)
     .fetch_all(db)
     .await?;
-    Ok((is_admin, rows.into_iter().map(|r| r.0).collect()))
+    // 合并规则：任一角色 deny → 无权；否则任一角色 allow → 有权
+    let mut denied: std::collections::HashSet<String> = Default::default();
+    let mut allowed: std::collections::HashSet<String> = Default::default();
+    for (code, state) in rows {
+        if state == "deny" {
+            denied.insert(code);
+        } else {
+            allowed.insert(code);
+        }
+    }
+    allowed.retain(|c| !denied.contains(c));
+    Ok((is_admin, allowed.into_iter().collect()))
 }
 
 /// 用户是否拥有某权限（admin 角色拥有全部）
@@ -209,47 +221,56 @@ async fn delete_role(
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
-/// GET /api/roles/{id}/permissions —— 角色已有权限编码
+/// GET /api/roles/{id}/permissions —— 全量权限的三态映射（code → allow/deny/none）
 async fn role_perms(
     auth: AuthUser,
     State(state): State<AppState>,
     Path(id): Path<i64>,
-) -> AppResult<Json<Vec<String>>> {
+) -> AppResult<Json<Value>> {
     require_perm(&auth, &state.db, "menu:permission").await?;
-    let rows: Vec<(String,)> = sqlx::query_as(
-        "SELECT p.code FROM role_permissions rp JOIN permissions p ON p.id = rp.permission_id
-         WHERE rp.role_id = ?",
+    let rows: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT p.code, rp.state FROM permissions p
+         LEFT JOIN role_permissions rp ON rp.permission_id = p.id AND rp.role_id = ?
+         ORDER BY p.sort_order, p.id",
     )
     .bind(id)
     .fetch_all(&state.db)
     .await?;
-    Ok(Json(rows.into_iter().map(|r| r.0).collect()))
+    let mut map = serde_json::Map::new();
+    for (code, st) in rows {
+        map.insert(code, Value::String(st.unwrap_or_else(|| "none".to_string())));
+    }
+    Ok(Json(Value::Object(map)))
 }
 
 #[derive(Debug, Deserialize)]
 pub struct SetPerms {
-    pub codes: Vec<String>,
+    /// code → allow / deny / none
+    pub states: std::collections::HashMap<String, String>,
 }
 
-/// PUT /api/roles/{id}/permissions —— 整体替换角色权限
+/// PUT /api/roles/{id}/permissions —— 整体替换角色权限三态
 async fn set_role_perms(
     auth: AuthUser,
     State(state): State<AppState>,
     Path(id): Path<i64>,
     Json(p): Json<SetPerms>,
-) -> AppResult<Json<Vec<String>>> {
+) -> AppResult<Json<Value>> {
     require_perm(&auth, &state.db, "btn:permission:update").await?;
     let role = get_role(&state.db, id).await?;
     if role.code == "admin" {
         return Err(AppError::Forbidden("admin 角色拥有全部权限，无需配置".into()));
     }
 
-    // 校验编码存在
+    // 校验编码与状态值
     let valid: Vec<(String,)> = sqlx::query_as("SELECT code FROM permissions").fetch_all(&state.db).await?;
     let valid: std::collections::HashSet<String> = valid.into_iter().map(|r| r.0).collect();
-    for c in &p.codes {
+    for (c, s) in &p.states {
         if !valid.contains(c) {
             return Err(AppError::BadRequest(format!("未知权限编码 {c}")));
+        }
+        if !["allow", "deny", "none"].contains(&s.as_str()) {
+            return Err(AppError::BadRequest(format!("非法权限状态 {s}")));
         }
     }
 
@@ -258,19 +279,23 @@ async fn set_role_perms(
         .bind(id)
         .execute(&mut *tx)
         .await?;
-    for c in &p.codes {
+    for (c, s) in &p.states {
+        if s == "none" {
+            continue;
+        }
         sqlx::query(
-            "INSERT INTO role_permissions (role_id, permission_id)
-             SELECT ?, id FROM permissions WHERE code = ?",
+            "INSERT INTO role_permissions (role_id, permission_id, state)
+             SELECT ?, id, ? FROM permissions WHERE code = ?",
         )
         .bind(id)
+        .bind(s)
         .bind(c)
         .execute(&mut *tx)
         .await?;
     }
     tx.commit().await?;
 
-    Ok(Json(p.codes))
+    Ok(Json(Value::Object(p.states.into_iter().map(|(k, v)| (k, Value::String(v))).collect())))
 }
 
 async fn get_role(db: &MySqlPool, id: i64) -> AppResult<RoleRow> {
