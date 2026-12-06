@@ -2,6 +2,7 @@
 	import { goto } from '$app/navigation';
 	import { api } from '$lib/api';
 	import { session } from '$lib/session.svelte.js';
+	import DataTable from '$lib/DataTable.svelte';
 
 	let cats = $state([]);
 	let error = $state('');
@@ -111,10 +112,31 @@
 
 	const levelName = (n) => ['', '一级', '二级', '三级'][n] || n;
 
+	const CAT_COLUMNS = [
+		{ key: 'name', label: '分类名称' },
+		{ key: 'level', label: '分列级别' },
+		{ key: 'parent_name', label: '上级分类名称' },
+		{ key: 'created_by', label: '建立人' },
+		{ key: 'created_at', label: '建立时间' },
+		{ key: 'updated_by', label: '修改人' },
+		{ key: 'updated_at', label: '最后修改时间' }
+	];
+
 	
 
 	load();
 </script>
+
+{#snippet catCell({ row, col })}
+	{#if col.key === 'name'}{row.name}
+	{:else if col.key === 'level'}{levelName(row.level)}
+	{:else if col.key === 'parent_name'}{row.parent_name || '-'}
+	{:else if col.key === 'created_by'}{row.created_by || '-'}
+	{:else if col.key === 'created_at'}{row.created_at || '-'}
+	{:else if col.key === 'updated_by'}{row.updated_by || '-'}
+	{:else if col.key === 'updated_at'}{row.updated_at || '-'}
+	{/if}
+{/snippet}
 
 {#snippet node(c)}
 		<div class="tnode lv{c.level}">
@@ -201,32 +223,14 @@
 	</div>
 
 	<div class="right-card">
-		<div class="table-card">
-			<table>
-				<thead>
-					<tr>
-						<th>序号</th><th>分类名称</th><th>分列级别</th><th>上级分类名称</th>
-						<th>建立人</th><th>建立时间</th><th>修改人</th><th>最后修改时间</th>
-					</tr>
-				</thead>
-				<tbody>
-					{#each filteredCats as c, i (c.id)}
-						<tr>
-							<td>{i + 1}</td>
-							<td>{c.name}</td>
-							<td>{levelName(c.level)}</td>
-							<td>{c.parent_name || '-'}</td>
-							<td>{c.created_by || '-'}</td>
-							<td>{c.created_at || '-'}</td>
-							<td>{c.updated_by || '-'}</td>
-							<td>{c.updated_at || '-'}</td>
-						</tr>
-					{:else}
-						<tr><td colspan="8" class="muted">{applied ? '未找到匹配的分类' : '暂无分类，请先在左侧新增'}</td></tr>
-					{/each}
-				</tbody>
-			</table>
-		</div>
+		<DataTable
+			columns={CAT_COLUMNS}
+			rows={filteredCats}
+			storageKey="categories"
+			colsPerm="btn:categories:cols"
+			emptyText={applied ? '未找到匹配的分类' : '暂无分类，请先在左侧新增'}
+			renderCell={catCell}
+		/>
 	</div>
 </div>
 
@@ -287,13 +291,6 @@
 	.tacts button.danger { color: #c0392b; }
 	.tacts button:hover { border-color: currentColor; }
 	.right-card { flex: 1; min-width: 0; }
-	.table-card { background: #fff; border-radius: 8px; box-shadow: 0 1px 4px rgb(0 0 0 / 0.06); overflow-x: auto; }
-	table { border-collapse: separate; border-spacing: 0; width: 100%; }
-	th { background: #f5f7fa; color: #666; font-size: 0.85rem; font-weight: 600; text-align: left; padding: 0.65rem 0.9rem; white-space: nowrap; }
-	td { padding: 0.65rem 0.9rem; border-bottom: 1px solid #f0f0f0; font-size: 0.9rem; white-space: nowrap; }
-	tbody tr:last-child td { border-bottom: none; }
-	tbody tr:nth-child(even) td { background: #fafafa; }
-	tbody tr:hover td { background: #f0f7ff; }
 	button { padding: 0.4rem 0.8rem; border: 1px solid #ccc; border-radius: 4px; background: #f5f5f5; cursor: pointer; }
 	button.primary { background: #1677ff; border-color: #1677ff; color: #fff; }
 	button.primary.small { padding: 0.25rem 0.6rem; font-size: 0.8rem; }
