@@ -28,6 +28,12 @@
 	let units = $state([]);
 	let unitsOk = $state(false);
 
+	// 弹窗：编辑商品
+	let showEdit = $state(false);
+	let editProd = $state(null);
+	let editForm = $state({ name: '', category_id: 0, unit: '', spec: '', barcode: '' });
+	let editSaving = $state(false);
+
 	const catItems = $derived(
 		tree.map((c) => ({ value: c.id, label: '　'.repeat(c.level - 1) + c.name, text: c.name }))
 	);
@@ -36,6 +42,23 @@
 			.filter((u) => u.unit_type === (addType === 'weight' ? 'weight' : 'count'))
 			.map((u) => ({ value: u.name, label: u.name }))
 	);
+	const editUnitItems = $derived(
+		units
+			.filter((u) => u.unit_type === (editProd?.product_type === 'weight' ? 'weight' : 'count'))
+			.map((u) => ({ value: u.name, label: u.name }))
+	);
+
+	function loadUnits() {
+		unitsOk = false;
+		api('/api/units')
+			.then((u) => {
+				units = u;
+				unitsOk = true;
+			})
+			.catch(() => {
+				unitsOk = false;
+			});
+	}
 
 	const canSearch = $derived(session.can('btn:maintenance:search'));
 	const canAddWeight = $derived(session.can('btn:maintenance:create_weight'));
@@ -80,15 +103,51 @@
 		addForm = { name: '', category_id: selectedId, unit: '', spec: '', barcode: '' };
 		showAdd = true;
 		// 单位下拉需要单位数据；无 menu:units 权限时降级为手输
-		unitsOk = false;
-		api('/api/units')
-			.then((u) => {
-				units = u;
-				unitsOk = true;
-			})
-			.catch(() => {
-				unitsOk = false;
+		loadUnits();
+	}
+
+	async function openEdit(row) {
+		showEdit = true;
+		editProd = null;
+		loadUnits();
+		try {
+			editProd = await api(`/api/products/${row.id}`);
+			editForm = {
+				name: editProd.name,
+				category_id: editProd.category_id,
+				unit: editProd.unit || '',
+				spec: editProd.spec || '',
+				barcode: editProd.barcode || ''
+			};
+		} catch (e) {
+			showToast(e.message);
+			showEdit = false;
+		}
+	}
+
+	async function saveEdit() {
+		if (!editForm.name.trim()) {
+			showToast('商品名称不能为空');
+			return;
+		}
+		if (!editForm.category_id) {
+			showToast('请选择分类');
+			return;
+		}
+		editSaving = true;
+		try {
+			await api(`/api/products/${editProd.id}`, {
+				method: 'PUT',
+				body: JSON.stringify(editForm)
 			});
+			showToast('商品已保存');
+			showEdit = false;
+			await loadProducts();
+		} catch (e) {
+			showToast(e.message);
+		} finally {
+			editSaving = false;
+		}
 	}
 
 	async function saveAdd() {
@@ -142,7 +201,7 @@
 		<span class="tag {row.product_type === 'weight' ? 'tag-w' : 'tag-c'}">{typeName(row.product_type)}</span>
 	{:else if col.key === 'code'}
 		{#if session.can('btn:maintenance:update')}
-			<button type="button" class="codelink" onclick={() => goto(`/products/maintenance/${row.id}`)}>{row.code || '-'}</button>
+			<button type="button" class="codelink" onclick={() => openEdit(row)}>{row.code || '-'}</button>
 		{:else}
 			{row.code || '-'}
 		{/if}
@@ -260,6 +319,41 @@
 		/>
 	</div>
 </div>
+
+{#if showEdit}
+	<div class="overlay" onclick={() => (showEdit = false)}>
+		<div class="modal" role="dialog" aria-modal="true" onclick={(e) => e.stopPropagation()}>
+			{#if toast}<div class="toast" role="alert">{toast}</div>{/if}
+			<h2>编辑商品 {editProd?.code ?? ''}</h2>
+			{#if editProd}
+				<form onsubmit={(e) => { e.preventDefault(); saveEdit(); }}>
+					<label>商品类型
+						<span class="tag {editProd.product_type === 'weight' ? 'tag-w' : 'tag-c'}">
+							{editProd.product_type === 'weight' ? '计重' : '计数'}（创建后不可改）
+						</span>
+					</label>
+					<label>商品名称 *<input bind:value={editForm.name} autocomplete="off" /></label>
+					<label>所属分类 *
+						<Combobox items={catItems} bind:value={editForm.category_id} placeholder="搜索并选择分类" />
+					</label>
+					<label>计量单位
+						{#if unitsOk}
+							<Combobox items={editUnitItems} bind:value={editForm.unit} placeholder="搜索并选择单位" />
+						{:else}
+							<input bind:value={editForm.unit} />
+						{/if}
+					</label>
+					<label>规格<input bind:value={editForm.spec} /></label>
+					<label>条码<input bind:value={editForm.barcode} /></label>
+					<div class="actions">
+						<button type="button" onclick={() => (showEdit = false)}>取消</button>
+						<button type="submit" class="primary" disabled={editSaving}>{editSaving ? '保存中…' : '保存'}</button>
+					</div>
+				</form>
+			{/if}
+		</div>
+	</div>
+{/if}
 
 {#if showAdd}
 	<div class="overlay" onclick={() => (showAdd = false)}>
