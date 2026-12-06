@@ -4,14 +4,18 @@
 
 	let username = $state('');
 	let password = $state('');
-	let error = $state('');
 	let loading = $state(false);
-	let invalid = $state(false);
+	let toast = $state('');
+	let toastTimer = null;
+
+	function showToast(msg) {
+		toast = msg;
+		if (toastTimer) clearTimeout(toastTimer);
+		toastTimer = setTimeout(() => (toast = ''), 2500);
+	}
 
 	async function submit() {
 		loading = true;
-		error = '';
-		invalid = false;
 		try {
 			const res = await api('/api/auth/login', {
 				method: 'POST',
@@ -20,13 +24,7 @@
 			setToken(res.token);
 			await goto('/');
 		} catch (e) {
-			if (e.status === 401) {
-				// 用户名或密码错误：输入框标红 + 卡片抖动，重新输入自动清除
-				invalid = false;
-				requestAnimationFrame(() => (invalid = true));
-			} else {
-				error = e.message;
-			}
+			showToast(e.status === 401 ? '用户名或密码错误' : e.message);
 		} finally {
 			loading = false;
 		}
@@ -34,25 +32,25 @@
 </script>
 
 <div class="wrap">
-	<form class="card" class:shake={invalid} onsubmit={(e) => { e.preventDefault(); submit(); }}>
+	<form class="card" onsubmit={(e) => { e.preventDefault(); submit(); }}>
 		<h1>ERP 系统</h1>
 
 		<label>
 			用户名
-			<input bind:value={username} class:invalid autocomplete="username" required
-				oninput={() => (invalid = false)} />
+			<input bind:value={username} autocomplete="username" required />
 		</label>
 		<label>
 			密码
-			<input bind:value={password} type="password" class:invalid autocomplete="current-password" required
-				oninput={() => (invalid = false)} />
+			<input bind:value={password} type="password" autocomplete="current-password" required />
 		</label>
-
-		{#if error}<p class="error">{error}</p>{/if}
 
 		<button type="button" disabled={loading} onclick={() => submit()}>{loading ? '登录中…' : '登 录'}</button>
 	</form>
 </div>
+
+{#if toast}
+	<div class="toast" role="alert">{toast}</div>
+{/if}
 
 <style>
 	.wrap {
@@ -75,17 +73,19 @@
 	}
 	h1 { font-size: 1.4rem; margin: 0; }
 	label { display: flex; flex-direction: column; gap: 0.3rem; font-size: 0.9rem; }
-	input { padding: 0.5rem; border: 1px solid #ccc; border-radius: 4px; transition: border-color 0.2s, box-shadow 0.2s, background 0.2s; }
-	input.invalid { border-color: #e74c3c; box-shadow: 0 0 0 3px rgb(231 76 60 / 0.25); background: #fff5f5; }
-	.card.shake { animation: shake 0.45s; }
-	@keyframes shake {
-		0%, 100% { transform: translateX(0); }
-		20% { transform: translateX(-8px); }
-		40% { transform: translateX(8px); }
-		60% { transform: translateX(-5px); }
-		80% { transform: translateX(5px); }
-	}
+	input { padding: 0.5rem; border: 1px solid #ccc; border-radius: 4px; }
 	button { padding: 0.6rem; border: none; border-radius: 4px; background: #1677ff; color: #fff; cursor: pointer; }
 	button:disabled { background: #91caff; }
-	.error { color: #c0392b; margin: 0; font-size: 0.85rem; }
+	.toast {
+		position: fixed;
+		top: 24px;
+		left: 50%;
+		transform: translateX(-50%);
+		background: rgb(0 0 0 / 0.75);
+		color: #fff;
+		padding: 0.5rem 1.2rem;
+		border-radius: 4px;
+		font-size: 0.9rem;
+		z-index: 100;
+	}
 </style>
