@@ -320,12 +320,14 @@
 <!-- 角色弹窗 -->
 {#if showRole}
 	<div class="overlay" onclick={() => (showRole = false)}>
-		<div class="modal" role="dialog" aria-modal="true" onclick={(e) => e.stopPropagation()}>
+		<div class="modal xwide" role="dialog" aria-modal="true" onclick={(e) => e.stopPropagation()}>
 			<h2>{roleEditId ? '编辑角色' : '新增角色'}</h2>
 			<form onsubmit={(e) => { e.preventDefault(); saveRole(); }}>
-				<label>编码 *<input bind:value={roleForm.code} disabled={!!roleEditId} required /></label>
-				<label>名称 *<input bind:value={roleForm.name} required /></label>
-				<label>备注<input bind:value={roleForm.remark} /></label>
+				<div class="row3">
+					<label>编码 *<input bind:value={roleForm.code} disabled={!!roleEditId} required /></label>
+					<label>名称 *<input bind:value={roleForm.name} required /></label>
+					<label>备注<input bind:value={roleForm.remark} /></label>
+				</div>
 				<PermConfig perms={perms} bind:selected />
 				<div class="actions">
 					<button type="button" onclick={() => (showRole = false)}>取消</button>
@@ -339,7 +341,7 @@
 <!-- 权限配置弹窗 -->
 {#if showPerm}
 	<div class="overlay" onclick={() => (showPerm = false)}>
-		<div class="modal wide" role="dialog" aria-modal="true" onclick={(e) => e.stopPropagation()}>
+		<div class="modal xwide" role="dialog" aria-modal="true" onclick={(e) => e.stopPropagation()}>
 			<h2>配置权限 - {permRoleName}</h2>
 			<PermConfig perms={perms} bind:selected />
 			<div class="actions">
@@ -379,6 +381,9 @@
 	.overlay { position: fixed; inset: 0; background: rgb(0 0 0 / 0.35); display: flex; align-items: center; justify-content: center; z-index: 50; }
 	.modal { background: #fff; border-radius: 8px; padding: 1.2rem 1.4rem; width: 360px; max-width: 92vw; max-height: 80vh; overflow-y: auto; box-shadow: 0 4px 20px rgb(0 0 0 / 0.18); }
 	.modal.wide { width: 480px; }
+	.modal.xwide { width: 760px; }
+	.row3 { display: flex; gap: 0.6rem; }
+	.row3 label { flex: 1; margin-bottom: 0.8rem; }
 	.modal h2 { font-size: 1rem; margin: 0 0 0.9rem; }
 	.modal label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.85rem; color: #666; margin-bottom: 0.6rem; }
 	.modal input { padding: 0.45rem; border: 1px solid #ccc; border-radius: 4px; }

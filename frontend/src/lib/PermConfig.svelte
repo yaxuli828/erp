@@ -1,29 +1,41 @@
 <script>
-	// 权限配置组件：菜单权限（一二级）+ 按二级菜单分组的按钮权限与数据权限（含列可见性）
+	// 权限配置组件：左侧菜单树（一级/二级可选），右侧菜单/按钮/数据三块权限
 	let { perms, selected = $bindable([]) } = $props();
 
 	const menuPerms = $derived(perms.filter((p) => p.type === 'menu'));
-	const menuParents = $derived(menuPerms.filter((p) => !p.parent_code));
-	const btnPerms = $derived(perms.filter((p) => p.type === 'button'));
-	const dataPerms = $derived(perms.filter((p) => p.type === 'data'));
+	const roots = $derived(menuPerms.filter((p) => !p.parent_code));
 
-	// 二级菜单（页面）选项：按按钮权限的 parent_code 分组
-	const pages = $derived(
-		[...new Set(btnPerms.map((p) => p.parent_code).filter(Boolean))].map((pc) => {
-			const menu = menuPerms.find((m) => m.code === pc);
-			return { key: pc, name: menu ? menu.name : pc };
-		})
-	);
-	let activePage = $state('');
-	$effect(() => {
-		if (!activePage && pages.length) activePage = pages[0].key;
+	function childrenOf(code) {
+		return menuPerms.filter((p) => p.parent_code === code);
+	}
+
+	let userActive = $state('');
+	const active = $derived(userActive || roots[0]?.code || '');
+
+	// 选中节点及其子孙菜单编码
+	const nodeMenus = $derived.by(() => {
+		if (!active) return [];
+		const out = [];
+		const walk = (c) => {
+			out.push(c);
+			childrenOf(c).forEach((ch) => walk(ch.code));
+		};
+		walk(active);
+		return out;
 	});
+	const activeNode = $derived(menuPerms.find((m) => m.code === active));
 
-	const pageBtns = $derived(btnPerms.filter((p) => p.parent_code === activePage));
-	const pageKey = $derived(activePage.split(':')[1] || activePage);
-	const pageData = $derived(
-		dataPerms.filter((p) => p.code.startsWith(`data:${pageKey}:`))
+	const nodeBtns = $derived(
+		perms.filter((p) => p.type === 'button' && nodeMenus.includes(p.parent_code))
 	);
+
+
+	const nodeData = $derived.by(() => {
+		const keys = [...new Set(nodeMenus.map((c) => c.split(':')[1]))];
+		return perms.filter(
+			(p) => p.type === 'data' && keys.some((k) => p.code.startsWith('data:' + k + ':'))
+		);
+	});
 
 	function toggle(code) {
 		selected = selected.includes(code)
@@ -32,58 +44,66 @@
 	}
 </script>
 
-<div class="perm-group">
-	<span class="cb-title">菜单权限</span>
-	{#each menuParents as p (p.code)}
-		<label class="cb">
-			<input type="checkbox" checked={selected.includes(p.code)} onchange={() => toggle(p.code)} />
-			{p.name}
-		</label>
-		{#each menuPerms.filter((c) => c.parent_code === p.code) as c (c.code)}
-			<label class="cb indent">
-				<input type="checkbox" checked={selected.includes(c.code)} onchange={() => toggle(c.code)} />
-				{c.name}
-			</label>
+<div class="layout">
+	<div class="tree">
+		<span class="cb-title">菜单</span>
+		{#each roots as r (r.code)}
+			<button type="button" class="node" class:on={active === r.code} onclick={() => (userActive = r.code)}>
+				{r.name}
+			</button>
+			{#each childrenOf(r.code) as c (c.code)}
+				<button type="button" class="node sub" class:on={active === c.code} onclick={() => (userActive = c.code)}>
+					{c.name}
+				</button>
+			{/each}
 		{/each}
-	{/each}
-</div>
+	</div>
 
-<div class="perm-group">
-	<span class="cb-title">按钮与数据权限（按二级菜单）</span>
-	<select class="page-select" bind:value={activePage}>
-		{#each pages as pg (pg.key)}
-			<option value={pg.key}>{pg.name}</option>
-		{/each}
-	</select>
-
-	<div class="sub-title">按钮 / 控件</div>
-	{#each pageBtns as p (p.code)}
-		<label class="cb">
-			<input type="checkbox" checked={selected.includes(p.code)} onchange={() => toggle(p.code)} />
-			{p.name}
-		</label>
-	{:else}
-		<span class="muted">该菜单没有按钮权限</span>
-	{/each}
-
-	<div class="sub-title">数据权限（范围与列可见性）</div>
-	{#each pageData as p (p.code)}
-		<label class="cb">
-			<input type="checkbox" checked={selected.includes(p.code)} onchange={() => toggle(p.code)} />
-			{p.name}
-		</label>
-	{:else}
-		<span class="muted">该菜单没有数据权限</span>
-	{/each}
+	<div class="blocks">
+		<div class="block">
+			<span class="cb-title">菜单权限{activeNode ? `（${activeNode.name}）` : ''}</span>
+			{#each menuPerms.filter((m) => nodeMenus.includes(m.code)) as p (p.code)}
+				<label class="cb">
+					<input type="checkbox" checked={selected.includes(p.code)} onchange={() => toggle(p.code)} />
+					{p.name}
+				</label>
+			{/each}
+		</div>
+		<div class="block">
+			<span class="cb-title">按钮权限</span>
+			{#each nodeBtns as p (p.code)}
+				<label class="cb">
+					<input type="checkbox" checked={selected.includes(p.code)} onchange={() => toggle(p.code)} />
+					{p.name}
+				</label>
+			{:else}
+				<span class="muted">该菜单没有按钮权限</span>
+			{/each}
+		</div>
+		<div class="block">
+			<span class="cb-title">数据权限</span>
+			{#each nodeData as p (p.code)}
+				<label class="cb">
+					<input type="checkbox" checked={selected.includes(p.code)} onchange={() => toggle(p.code)} />
+					{p.name}
+				</label>
+			{:else}
+				<span class="muted">该菜单没有数据权限</span>
+			{/each}
+		</div>
+	</div>
 </div>
 
 <style>
-	.perm-group { margin-bottom: 0.8rem; }
+	.layout { display: flex; gap: 1rem; align-items: stretch; }
+	.tree { width: 140px; flex-shrink: 0; border-right: 1px solid #eee; padding-right: 0.8rem; }
+	.tree .node { display: block; width: 100%; text-align: left; padding: 0.35rem 0.5rem; border: none; background: none; border-radius: 4px; font-size: 0.85rem; color: #333; cursor: pointer; }
+	.tree .node:hover { background: #f0f7ff; }
+	.tree .node.on { background: #1677ff; color: #fff; }
+	.tree .node.sub { margin-left: 0.9rem; }
+	.blocks { flex: 1; display: flex; flex-direction: column; gap: 0.7rem; max-height: 46vh; overflow-y: auto; padding-right: 0.2rem; }
 	.cb-title { display: block; font-size: 0.85rem; color: #333; font-weight: 600; margin-bottom: 0.4rem; }
-	.sub-title { font-size: 0.8rem; color: #666; margin: 0.5rem 0 0.3rem; }
-	.page-select { padding: 0.3rem 0.5rem; border: 1px solid #ccc; border-radius: 4px; margin-bottom: 0.4rem; }
 	.cb { display: flex; flex-direction: row; align-items: center; gap: 0.4rem; font-size: 0.85rem; color: #333; margin-bottom: 0.3rem; cursor: pointer; }
-	.cb.indent { margin-left: 1.2rem; }
 	.cb input { padding: 0; }
 	.muted { color: #999; font-size: 0.8rem; }
 </style>
