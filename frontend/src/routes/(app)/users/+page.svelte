@@ -113,6 +113,7 @@
 	section { margin-bottom: 1.5rem; }
 	form { display: flex; gap: 0.5rem; flex-wrap: wrap; }
 	input, select { padding: 0.4rem; border: 1px solid #ccc; border-radius: 4px; }
+	input:focus, select:focus { outline: none; border-color: #1677ff; }
 	button { padding: 0.4rem 0.8rem; border: 1px solid #ccc; border-radius: 4px; background: #f5f5f5; cursor: pointer; }
 	table { border-collapse: collapse; width: 100%; }
 	th, td { border-bottom: 1px solid #ddd; padding: 0.4rem 0.6rem; text-align: left; }
