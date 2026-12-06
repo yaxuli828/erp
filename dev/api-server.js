@@ -357,6 +357,63 @@ async function handle(req, res, url, body) {
 		}
 	}
 
+	// ---- 商品 ----
+	const PROD_SELECT = `SELECT p.id, p.name, p.category_id, c.name AS category_name, p.product_type,
+		p.unit, p.spec, p.barcode, p.created_by, p.updated_by,
+		DATE_FORMAT(p.created_at, '%Y-%m-%d %H:%i:%s') AS created_at,
+		DATE_FORMAT(p.updated_at, '%Y-%m-%d %H:%i:%s') AS updated_at
+		FROM products p LEFT JOIN categories c ON c.id = p.category_id`;
+
+	if (p === '/api/products' && m === 'GET') {
+		const auth = await getAuth(req);
+		await requirePerm(auth, 'menu:maintenance');
+		const cid = url.searchParams.get('category_id');
+		const q = String(url.searchParams.get('q') || '').trim();
+		let sql = PROD_SELECT + ' WHERE 1 = 1';
+		const args = [];
+		if (cid) {
+			sql += ' AND p.category_id = ?';
+			args.push(cid);
+		}
+		if (q) {
+			sql += ' AND (p.name LIKE ? OR p.barcode LIKE ? OR p.spec LIKE ?)';
+			args.push(`%${q}%`, `%${q}%`, `%${q}%`);
+		}
+		sql += ' ORDER BY p.id';
+		const [rows] = await pool.query(sql, args);
+		return send(res, 200, rows);
+	}
+	if (p === '/api/products' && m === 'POST') {
+		const auth = await getAuth(req);
+		const type = body.product_type;
+		if (type === 'weight') await requirePerm(auth, 'btn:maintenance:create_weight');
+		else if (type === 'count') await requirePerm(auth, 'btn:maintenance:create_count');
+		else throw new ApiError(400, 'product_type 必须为 weight 或 count');
+		const name = String(body.name ?? '').trim();
+		if (!name) throw new ApiError(400, '商品名称不能为空');
+		const cid = Number(body.category_id);
+		if (!cid) throw new ApiError(400, '请选择分类');
+		const [cat] = await pool.query('SELECT id FROM categories WHERE id = ?', [cid]);
+		if (!cat.length) throw new ApiError(400, '分类不存在');
+		const [dup] = await pool.query('SELECT id FROM products WHERE name = ? AND category_id = ?', [name, cid]);
+		if (dup.length) throw new ApiError(400, `该分类下已存在同名商品「${name}」`);
+		const unit = String(body.unit ?? '').trim();
+		if (unit) {
+			const [u] = await pool.query('SELECT unit_type FROM units WHERE name = ?', [unit]);
+			if (!u.length) throw new ApiError(400, `单位「${unit}」不存在，请先在单位维护中添加`);
+			const want = type === 'weight' ? 'weight' : 'count';
+			if (u[0].unit_type !== want) {
+				throw new ApiError(400, `单位「${unit}」是${u[0].unit_type === 'weight' ? '计重' : '计数'}单位，与商品类型不匹配`);
+			}
+		}
+		const [ins] = await pool.query(
+			'INSERT INTO products (name, category_id, product_type, unit, spec, barcode, created_by, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+			[name, cid, type, unit, String(body.spec ?? '').trim(), String(body.barcode ?? '').trim(), auth.username, auth.username]
+		);
+		const [rows] = await pool.query(PROD_SELECT + ' WHERE p.id = ?', [ins.insertId]);
+		return send(res, 200, rows[0]);
+	}
+
 	// ---- 用户 ----
 	if (p === '/api/users' && m === 'GET') {
 		const auth = await getAuth(req);

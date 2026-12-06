@@ -132,6 +132,23 @@ async function main() {
 		r = await api('DELETE', `/api/categories/${rootId}`);
 		check('有子分类不可删 400', r.status === 400);
 
+		// ---- 商品 ----
+		r = await api('POST', '/api/products', { name: '测试计重品', category_id: gen.id, product_type: 'weight', unit: 'kg' });
+		check('新增计重商品成功', r.status === 200 && r.data.product_type === 'weight', r.data);
+		const prodId = r.data.id;
+		r = await api('POST', '/api/products', { name: '测试计重品', category_id: gen.id, product_type: 'weight' });
+		check('同分类重名商品被拒', r.status === 400);
+		r = await api('POST', '/api/products', { name: '类型不匹配', category_id: gen.id, product_type: 'weight', unit: '个' });
+		check('单位与类型不匹配被拒', r.status === 400);
+		r = await api('POST', '/api/products', { name: '不存在单位', category_id: gen.id, product_type: 'count', unit: '火星单位' });
+		check('不存在的单位被拒', r.status === 400);
+		r = await api('POST', '/api/products', { name: '测试计数品', category_id: zi.id, product_type: 'count', unit: '个' });
+		check('新增计数商品成功', r.status === 200 && r.data.product_type === 'count');
+		r = await api('GET', `/api/products?category_id=${gen.id}`);
+		check('按分类过滤正确', r.status === 200 && r.data.length === 1 && r.data[0].id === prodId, r.data);
+		r = await api('GET', '/api/products?q=测试');
+		check('搜索命中 2 条', r.status === 200 && r.data.length === 2, r.data?.length);
+
 		// ---- 用户 ----
 		r = await api('POST', '/api/users', { username: 'u1', password: '123456', display_name: '用户一', role_ids: [1] });
 		check('新增用户成功', r.status === 200);
@@ -149,7 +166,7 @@ async function main() {
 		r = await api('GET', '/api/roles');
 		check('角色含 admin', r.status === 200 && r.data.some((x) => x.code === 'admin'));
 		r = await api('GET', '/api/permissions');
-		check('权限种子 35 条', r.status === 200 && r.data.length === 35, r.data?.length);
+		check('权限种子 40 条', r.status === 200 && r.data.length === 40, r.data?.length);
 		r = await api('PUT', '/api/roles/1/permissions', { states: { 'menu:dashboard': 'allow' } });
 		check('保存角色权限成功', r.status === 200);
 		r = await api('GET', '/api/roles/1/permissions');

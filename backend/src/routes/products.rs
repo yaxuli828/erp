@@ -1,0 +1,179 @@
+use axum::extract::{Query, State};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use serde::{Deserialize, Serialize};
+
+use crate::auth::AuthUser;
+use crate::error::{AppError, AppResult};
+use crate::routes::rbac::require_perm;
+use crate::AppState;
+
+pub fn routes() -> Router<AppState> {
+    Router::new().route("/", get(list).post(create))
+}
+
+#[derive(Debug, sqlx::FromRow, Serialize)]
+pub struct Product {
+    pub id: i64,
+    pub name: String,
+    pub category_id: i64,
+    pub category_name: Option<String>,
+    pub product_type: String,
+    pub unit: String,
+    pub spec: String,
+    pub barcode: String,
+    pub created_by: String,
+    pub updated_by: String,
+    pub created_at: Option<String>,
+    pub updated_at: Option<String>,
+}
+
+const SELECT_ALL: &str = "SELECT p.id, p.name, p.category_id, c.name AS category_name, p.product_type,
+        p.unit, p.spec, p.barcode, p.created_by, p.updated_by,
+        DATE_FORMAT(p.created_at, '%Y-%m-%dT%H:%i:%s') AS created_at,
+        DATE_FORMAT(p.updated_at, '%Y-%m-%dT%H:%i:%s') AS updated_at
+    FROM products p LEFT JOIN categories c ON c.id = p.category_id";
+
+#[derive(Debug, Deserialize)]
+pub struct ListQuery {
+    /// 按分类过滤
+    pub category_id: Option<i64>,
+    /// 名称 / 条码 / 规格 模糊搜索
+    pub q: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ProductInput {
+    pub name: String,
+    pub category_id: i64,
+    /// weight = 计重商品，count = 计数商品
+    pub product_type: String,
+    #[serde(default)]
+    pub unit: Option<String>,
+    #[serde(default)]
+    pub spec: Option<String>,
+    #[serde(default)]
+    pub barcode: Option<String>,
+}
+
+/// GET /api/products —— 商品列表（分类过滤 + 搜索）
+async fn list(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Query(qry): Query<ListQuery>,
+) -> AppResult<Json<Vec<Product>>> {
+    require_perm(&auth, &state.db, "menu:maintenance").await?;
+
+    let mut sql = format!("{SELECT_ALL} WHERE 1 = 1");
+    if qry.category_id.is_some() {
+        sql.push_str(" AND p.category_id = ?");
+    }
+    let qtext = qry
+        .q
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    if qtext.is_some() {
+        sql.push_str(" AND (p.name LIKE ? OR p.barcode LIKE ? OR p.spec LIKE ?)");
+    }
+    sql.push_str(" ORDER BY p.id");
+
+    let mut q = sqlx::query_as::<_, Product>(&sql);
+    if let Some(cid) = qry.category_id {
+        q = q.bind(cid);
+    }
+    if let Some(t) = qtext {
+        let like = format!("%{t}%");
+        q = q.bind(like.clone()).bind(like.clone()).bind(like);
+    }
+    let rows = q.fetch_all(&state.db).await?;
+    Ok(Json(rows))
+}
+
+/// POST /api/products —— 新增商品（计重 / 计数按权限点分别校验）
+async fn create(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Json(p): Json<ProductInput>,
+) -> AppResult<Json<Product>> {
+    let ty = match p.product_type.as_str() {
+        "weight" => {
+            require_perm(&auth, &state.db, "btn:maintenance:create_weight").await?;
+            "weight"
+        }
+        "count" => {
+            require_perm(&auth, &state.db, "btn:maintenance:create_count").await?;
+            "count"
+        }
+        _ => return Err(AppError::BadRequest("product_type 必须为 weight 或 count".into())),
+    };
+
+    let name = p.name.trim().to_string();
+    if name.is_empty() {
+        return Err(AppError::BadRequest("商品名称不能为空".into()));
+    }
+    let cat: Option<(i64,)> = sqlx::query_as("SELECT id FROM categories WHERE id = ?")
+        .bind(p.category_id)
+        .fetch_optional(&state.db)
+        .await?;
+    if cat.is_none() {
+        return Err(AppError::NotFound("分类不存在".into()));
+    }
+    let dup: Option<(i64,)> =
+        sqlx::query_as("SELECT id FROM products WHERE name = ? AND category_id = ?")
+            .bind(&name)
+            .bind(p.category_id)
+            .fetch_optional(&state.db)
+            .await?;
+    if dup.is_some() {
+        return Err(AppError::BadRequest(format!(
+            "该分类下已存在同名商品「{name}」"
+        )));
+    }
+
+    let unit = p
+        .unit
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("")
+        .to_string();
+    if !unit.is_empty() {
+        let u: Option<(String,)> = sqlx::query_as("SELECT unit_type FROM units WHERE name = ?")
+            .bind(&unit)
+            .fetch_optional(&state.db)
+            .await?;
+        let (ut,) = u.ok_or_else(|| {
+            AppError::BadRequest(format!("单位「{unit}」不存在，请先在单位维护中添加"))
+        })?;
+        if ut != ty {
+            return Err(AppError::BadRequest(format!(
+                "单位「{unit}」与商品类型不匹配"
+            )));
+        }
+    }
+
+    let spec = p.spec.as_deref().map(str::trim).unwrap_or("").to_string();
+    let barcode = p.barcode.as_deref().map(str::trim).unwrap_or("").to_string();
+    let id = sqlx::query(
+        "INSERT INTO products (name, category_id, product_type, unit, spec, barcode, created_by, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&name)
+    .bind(p.category_id)
+    .bind(ty)
+    .bind(&unit)
+    .bind(&spec)
+    .bind(&barcode)
+    .bind(&auth.username)
+    .bind(&auth.username)
+    .execute(&state.db)
+    .await?
+    .last_insert_id() as i64;
+
+    let row = sqlx::query_as::<_, Product>(&format!("{SELECT_ALL} WHERE p.id = ?"))
+        .bind(id)
+        .fetch_one(&state.db)
+        .await?;
+    Ok(Json(row))
+}

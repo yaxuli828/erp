@@ -35,10 +35,13 @@
 		{#if session.can('menu:dashboard')}
 			<a href="/" class:active={page.url.pathname === '/'}>仪表盘</a>
 		{/if}
-		{#if session.can('menu:products') || session.can('menu:units')}
+		{#if session.can('menu:products') || session.can('menu:units') || session.can('menu:maintenance')}
 			<div class="menu" class:active={page.url.pathname.startsWith('/products')}>
 				<span>商品主数据</span>
 				<div class="dropdown">
+					{#if session.can('menu:maintenance')}
+						<a href="/products/maintenance" class:active={page.url.pathname === '/products/maintenance'}>商品维护</a>
+					{/if}
 					{#if session.can('menu:units')}
 						<a href="/products/units" class:active={page.url.pathname === '/products/units'}>单位维护</a>
 					{/if}

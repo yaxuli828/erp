@@ -1,0 +1,333 @@
+<script>
+	import { goto } from '$app/navigation';
+	import { api } from '$lib/api';
+	import { session } from '$lib/session.svelte.js';
+	import DataTable from '$lib/DataTable.svelte';
+	import Combobox from '$lib/Combobox.svelte';
+
+	let cats = $state([]);
+	let products = $state([]);
+	let error = $state('');
+	let toast = $state('');
+	let toastTimer = null;
+	let saving = $state(false);
+	let expanded = $state({});
+	let selectedId = $state(0);
+	let query = $state('');
+	let applied = $state('');
+
+	const hasKids = (c) => byParent(c.id).length > 0;
+	const byParent = (pid) => tree.filter((c) => c.parent_id === pid);
+	const tree = $derived([...cats].sort((a, b) => a.level - b.level || a.id - b.id));
+	const roots = $derived(tree.filter((c) => !c.parent_id));
+
+	// 弹窗：新增计重 / 计数商品
+	let showAdd = $state(false);
+	let addType = $state('count');
+	let addForm = $state({ name: '', category_id: 0, unit: '', spec: '', barcode: '' });
+	let units = $state([]);
+	let unitsOk = $state(false);
+
+	const catItems = $derived(tree.map((c) => ({ value: c.id, label: '　'.repeat(c.level - 1) + c.name })));
+	const unitItems = $derived(
+		units
+			.filter((u) => u.unit_type === (addType === 'weight' ? 'weight' : 'count'))
+			.map((u) => ({ value: u.name, label: u.name }))
+	);
+
+	const canSearch = $derived(session.can('btn:maintenance:search'));
+	const canAddWeight = $derived(session.can('btn:maintenance:create_weight'));
+	const canAddCount = $derived(session.can('btn:maintenance:create_count'));
+
+	function showToast(msg) {
+		toast = msg;
+		if (toastTimer) clearTimeout(toastTimer);
+		toastTimer = setTimeout(() => (toast = ''), 2500);
+	}
+
+	async function load() {
+		try {
+			cats = await api('/api/categories');
+		} catch (e) {
+			if (e.status === 401) await goto('/login');
+			else if (e.status === 403) await goto('/');
+			else error = e.message;
+		}
+	}
+
+	async function loadProducts() {
+		try {
+			const params = new URLSearchParams();
+			if (selectedId) params.set('category_id', String(selectedId));
+			if (applied.trim()) params.set('q', applied.trim());
+			products = await api(`/api/products?${params.toString()}`);
+		} catch (e) {
+			if (e.status === 401) await goto('/login');
+			else if (e.status === 403) await goto('/');
+			else error = e.message;
+		}
+	}
+
+	function selectCat(c) {
+		selectedId = selectedId === c.id ? 0 : c.id;
+		loadProducts();
+	}
+
+	function startAdd(type) {
+		addType = type;
+		addForm = { name: '', category_id: selectedId, unit: '', spec: '', barcode: '' };
+		showAdd = true;
+		// 单位下拉需要单位数据；无 menu:units 权限时降级为手输
+		unitsOk = false;
+		api('/api/units')
+			.then((u) => {
+				units = u;
+				unitsOk = true;
+			})
+			.catch(() => {
+				unitsOk = false;
+			});
+	}
+
+	async function saveAdd() {
+		if (!addForm.name.trim()) {
+			showToast('商品名称不能为空');
+			return;
+		}
+		if (!addForm.category_id) {
+			showToast('请选择分类');
+			return;
+		}
+		saving = true;
+		try {
+			await api('/api/products', {
+				method: 'POST',
+				body: JSON.stringify({ ...addForm, product_type: addType })
+			});
+			showToast(addType === 'weight' ? '计重商品已创建' : '计数商品已创建');
+			showAdd = false;
+			await loadProducts();
+		} catch (e) {
+			showToast(e.message);
+		} finally {
+			saving = false;
+		}
+	}
+
+	const levelName = (n) => ['', '一级', '二级', '三级'][n] || n;
+	const typeName = (t) => (t === 'weight' ? '计重' : '计数');
+
+	const PROD_COLUMNS = [
+		{ key: 'name', label: '商品名称' },
+		{ key: 'category_name', label: '分类' },
+		{ key: 'product_type', label: '类型' },
+		{ key: 'unit', label: '单位' },
+		{ key: 'spec', label: '规格' },
+		{ key: 'barcode', label: '条码' },
+		{ key: 'created_by', label: '建立人' },
+		{ key: 'created_at', label: '建立时间' },
+		{ key: 'updated_by', label: '修改人' },
+		{ key: 'updated_at', label: '最后修改时间' }
+	];
+
+	load();
+	loadProducts();
+</script>
+
+{#snippet prodCell({ row, col })}
+	{#if col.key === 'product_type'}
+		<span class="tag {row.product_type === 'weight' ? 'tag-w' : 'tag-c'}">{typeName(row.product_type)}</span>
+	{:else if col.key === 'name'}{row.name}
+	{:else if col.key === 'category_name'}{row.category_name || '-'}
+	{:else if col.key === 'unit'}{row.unit || '-'}
+	{:else if col.key === 'spec'}{row.spec || '-'}
+	{:else if col.key === 'barcode'}{row.barcode || '-'}
+	{:else if col.key === 'created_by'}{row.created_by || '-'}
+	{:else if col.key === 'created_at'}{row.created_at || '-'}
+	{:else if col.key === 'updated_by'}{row.updated_by || '-'}
+	{:else if col.key === 'updated_at'}{row.updated_at || '-'}
+	{/if}
+{/snippet}
+
+{#snippet node(c)}
+		<div class="tnode lv{c.level}" class:sel={selectedId === c.id}>
+			{#if hasKids(c)}
+				<button
+					type="button"
+					class="ttoggle"
+					title={expanded[c.id] ? '收起' : '展开'}
+					onclick={(e) => {
+						e.stopPropagation();
+						expanded = { ...expanded, [c.id]: !expanded[c.id] };
+					}}
+				>
+					<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+						<rect x="1" y="1" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.2" />
+						<line x1="4" y1="7" x2="10" y2="7" stroke="currentColor" stroke-width="1.2" />
+						{#if !expanded[c.id]}
+							<line x1="7" y1="4" x2="7" y2="10" stroke="currentColor" stroke-width="1.2" />
+						{/if}
+					</svg>
+				</button>
+			{:else}
+				<span class="tspacer"></span>
+			{/if}
+			<button type="button" class="tname" onclick={() => selectCat(c)}>{c.name}</button>
+		</div>
+		{#if expanded[c.id]}
+			{#each byParent(c.id) as ch (ch.id)}
+				{@render node(ch)}
+			{/each}
+		{/if}
+	{/snippet}
+
+<h1>商品维护</h1>
+
+{#if error}<p class="error">{error}</p>{/if}
+{#if toast && !showAdd}<div class="toast" role="alert">{toast}</div>{/if}
+
+<div class="toolbar">
+	{#if canSearch}
+		<div class="search">
+			<input
+				placeholder="搜索商品名称 / 条码 / 规格"
+				bind:value={query}
+				onkeydown={(e) => e.key === 'Enter' && (applied = query, loadProducts())}
+			/>
+			<button class="search-btn" onclick={() => { applied = query; loadProducts(); }} aria-label="搜索" title="搜索">
+				<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+					<circle cx="11" cy="11" r="7" /><line x1="16.5" y1="16.5" x2="21" y2="21" />
+				</svg>
+			</button>
+		</div>
+	{:else}
+		<span></span>
+	{/if}
+	{#if canAddWeight || canAddCount}
+		<div class="adddd">
+			<button class="primary">新增商品 ▾</button>
+			<div class="dd-menu">
+				{#if canAddWeight}
+					<button type="button" onclick={() => startAdd('weight')}>新增计重商品</button>
+				{/if}
+				{#if canAddCount}
+					<button type="button" onclick={() => startAdd('count')}>新增计数商品</button>
+				{/if}
+			</div>
+		</div>
+	{/if}
+</div>
+
+<div class="split">
+	<div class="left-card table-card">
+		<div class="left-head">
+			<span class="cb-title">分类树</span>
+		</div>
+		<div class="tree">
+			<div class="tnode lv0" class:sel={selectedId === 0}>
+				<span class="tspacer"></span>
+				<button type="button" class="tname all" onclick={() => { selectedId = 0; loadProducts(); }}>全部分类</button>
+			</div>
+			{#each roots as r (r.id)}
+				{@render node(r)}
+			{:else}
+				<span class="muted" style="padding: 0.5rem;">暂无分类</span>
+			{/each}
+		</div>
+	</div>
+
+	<div class="right-card">
+		<DataTable
+			columns={PROD_COLUMNS}
+			rows={products}
+			storageKey="products"
+			colsPerm="btn:maintenance:cols"
+			emptyText={applied
+				? '未找到匹配的商品'
+				: selectedId
+					? '该分类下暂无商品，点击右上角新增'
+					: '暂无商品，点击右上角新增'}
+			renderCell={prodCell}
+		/>
+	</div>
+</div>
+
+{#if showAdd}
+	<div class="overlay" onclick={() => (showAdd = false)}>
+		<div class="modal" role="dialog" aria-modal="true" onclick={(e) => e.stopPropagation()}>
+			{#if toast}<div class="toast" role="alert">{toast}</div>{/if}
+			<h2>{addType === 'weight' ? '新增计重商品' : '新增计数商品'}</h2>
+			<form onsubmit={(e) => { e.preventDefault(); saveAdd(); }}>
+				<label>商品名称 *<input bind:value={addForm.name} autocomplete="off" /></label>
+				<label>所属分类 *
+					<Combobox items={catItems} bind:value={addForm.category_id} placeholder="搜索并选择分类" />
+				</label>
+				<label>计量单位
+					{#if unitsOk}
+						<Combobox items={unitItems} bind:value={addForm.unit} placeholder="搜索并选择单位" />
+					{:else}
+						<input bind:value={addForm.unit} placeholder={addType === 'weight' ? '如 kg（需为计重单位）' : '如 个（需为计数单位）'} />
+					{/if}
+				</label>
+				<label>规格<input bind:value={addForm.spec} /></label>
+				<label>条码<input bind:value={addForm.barcode} /></label>
+				<div class="actions">
+					<button type="button" onclick={() => (showAdd = false)}>取消</button>
+					<button type="submit" class="primary" disabled={saving}>{saving ? '保存中…' : '保存'}</button>
+				</div>
+			</form>
+		</div>
+	</div>
+{/if}
+
+<style>
+	h1 { font-size: 1.4rem; }
+	.toolbar { display: flex; gap: 0.8rem; align-items: center; justify-content: space-between; margin-bottom: 1rem; }
+	.search { position: relative; display: flex; align-items: center; }
+	.search input { width: 260px; padding: 0.45rem 2.2rem 0.45rem 0.7rem; border: 1px solid #ccc; border-radius: 4px; }
+	.search input:focus { outline: none; border-color: #1677ff; }
+	.search-btn { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); background: none; border: none; padding: 2px; cursor: pointer; color: #999; display: flex; align-items: center; }
+	.search-btn:hover { color: #1677ff; }
+	/* 新增商品下拉：按钮与菜单同宽 */
+	.adddd { position: relative; display: inline-flex; width: 140px; }
+	.adddd > button { width: 100%; text-align: center; }
+	.adddd .dd-menu { display: none; position: absolute; top: calc(100% + 2px); left: 0; width: 100%; background: #fff; border: 1px solid #e5e6eb; border-radius: 4px; box-shadow: 0 2px 8px rgb(0 0 0 / 0.15); padding: 0.3rem 0; z-index: 20; }
+	.adddd:hover .dd-menu { display: block; }
+	.adddd::after { content: ''; position: absolute; top: 100%; left: 0; width: 100%; height: 2px; }
+	.dd-menu button { display: block; width: 100%; text-align: left; padding: 0.45rem 0.9rem; border: none; background: none; border-radius: 0; color: #333; }
+	.dd-menu button:hover { background: #f2f6ff; color: #1677ff; }
+	.split { display: flex; gap: 1rem; align-items: flex-start; }
+	.left-card { width: 240px; flex-shrink: 0; padding: 0.8rem; height: 480px; display: flex; flex-direction: column; }
+	.left-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.5rem; }
+	.cb-title { font-size: 0.85rem; color: #333; font-weight: 600; }
+	.tree { flex: 1; overflow-y: auto; }
+	.tnode.lv1 { margin-left: 0; }
+	.tnode.lv2 { margin-left: 12px; }
+	.tnode.lv3 { margin-left: 24px; }
+	.tnode { display: flex; align-items: center; gap: 0.4rem; padding-top: 0.35rem; padding-bottom: 0.35rem; padding-right: 0.4rem; font-size: 0.88rem; color: #333; cursor: pointer; border-radius: 0; }
+	.tnode.sel > .tname { color: #1677ff; font-weight: 600; }
+	.ttoggle { background: none; border: none; padding: 0; margin-right: 0.35rem; cursor: pointer; color: #666; display: flex; align-items: center; flex-shrink: 0; }
+	.ttoggle:hover { color: #1677ff; }
+	.tspacer { width: 14px; margin-right: 0.35rem; flex-shrink: 0; }
+	.tname { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; background: none; border: none; padding: 0; font: inherit; color: inherit; cursor: pointer; }
+	.tname:hover { color: #1677ff; }
+	.tname.all { font-weight: 600; }
+	.right-card { flex: 1; min-width: 0; }
+	.tag { display: inline-block; padding: 0.05rem 0.45rem; border-radius: 3px; font-size: 0.78rem; }
+	.tag-w { background: #fff7e6; color: #d46b08; }
+	.tag-c { background: #e6f4ff; color: #1677ff; }
+	button { padding: 0.4rem 0.8rem; border: 1px solid #ccc; border-radius: 4px; background: #f5f5f5; cursor: pointer; }
+	button.primary { background: #1677ff; border-color: #1677ff; color: #fff; }
+	button:disabled { opacity: 0.6; cursor: default; }
+	.muted { color: #999; font-size: 0.85rem; }
+	.error { color: #c0392b; }
+	.overlay { position: fixed; inset: 0; background: rgb(0 0 0 / 0.35); display: flex; align-items: center; justify-content: center; z-index: 50; }
+	.modal { position: relative; background: #fff; border-radius: 8px; padding: 1.2rem 1.4rem; width: 380px; max-width: 92vw; box-shadow: 0 4px 20px rgb(0 0 0 / 0.18); }
+	.modal h2 { font-size: 1rem; margin: 0 0 0.9rem; }
+	.modal label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.85rem; color: #666; margin-bottom: 0.6rem; }
+	.modal input, .modal select { padding: 0.45rem; border: 1px solid #ccc; border-radius: 4px; }
+	.modal input:focus, .modal select:focus { outline: none; border-color: #1677ff; }
+	.modal .actions { display: flex; gap: 0.5rem; justify-content: flex-end; margin-top: 0.8rem; }
+	.toast { position: fixed; top: 24px; left: 50%; transform: translateX(-50%); background: rgb(0 0 0 / 0.75); color: #fff; padding: 0.5rem 1.2rem; border-radius: 4px; font-size: 0.9rem; z-index: 100; }
+	.modal .toast { position: absolute; top: 10px; }
+</style>
