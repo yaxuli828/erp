@@ -132,12 +132,17 @@
 			importErrors = errors;
 			importWarnings = warnings;
 			importProblems = problems;
+			// 重新上传后清除上一轮提交结果，预览行展示最新解析数据
+			importFailed = [];
+			importResult = null;
 		} catch (e) {
 			showToast('文件解析失败：' + (e.message || e));
 			importItems = [];
 			importErrors = [];
 			importWarnings = [];
 			importProblems = [];
+			importFailed = [];
+			importResult = null;
 		}
 	}
 
