@@ -260,11 +260,19 @@ async function handle(req, res, url, body) {
 	if (p === '/api/categories' && m === 'POST') {
 		const auth = await getAuth(req);
 		await requirePerm(auth, 'btn:categories:create');
-		const parent = body.parent_id ? (await pool.query('SELECT id, level FROM categories WHERE id = ?', [body.parent_id]))[0][0] : null;
+		const name = String(body.name ?? '').trim();
+		if (!name) throw new ApiError(400, '名称必填');
+		let parent = null;
+		if (body.parent_id) {
+			parent = (await pool.query('SELECT id, level FROM categories WHERE id = ?', [body.parent_id]))[0][0];
+			if (!parent) throw new ApiError(400, '上级分类不存在');
+		}
 		const level = parent ? parent.level + 1 : 1;
 		if (level > 3) throw new ApiError(400, '最多三级分类');
-		const [r] = await pool.query('INSERT INTO categories (name, level, parent_id, created_by, updated_by) VALUES (?, ?, ?, ?, ?)', [body.name, level, parent ? parent.id : null, auth.username, auth.username]);
-		return send(res, 200, { id: r.insertId, name: body.name, level, parent_id: parent ? parent.id : null });
+		const [dup] = await pool.query('SELECT id FROM categories WHERE name = ? AND parent_id <=> ?', [name, parent ? parent.id : null]);
+		if (dup.length) throw new ApiError(400, `同级下已有「${name}」，换个名字吧`);
+		const [r] = await pool.query('INSERT INTO categories (name, level, parent_id, created_by, updated_by) VALUES (?, ?, ?, ?, ?)', [name, level, parent ? parent.id : null, auth.username, auth.username]);
+		return send(res, 200, { id: r.insertId, name, level, parent_id: parent ? parent.id : null });
 	}
 	if (p === '/api/categories/import' && m === 'POST') {
 		const auth = await getAuth(req);
@@ -331,7 +339,13 @@ async function handle(req, res, url, body) {
 		const auth = await getAuth(req);
 		if (m === 'PUT') {
 			await requirePerm(auth, 'btn:categories:update');
-			await pool.query('UPDATE categories SET name = ?, updated_by = ? WHERE id = ?', [body.name, auth.username, id]);
+			const name = String(body.name ?? '').trim();
+			if (!name) throw new ApiError(400, '名称必填');
+			const [row] = await pool.query('SELECT parent_id FROM categories WHERE id = ?', [id]);
+			if (!row.length) throw new ApiError(404, '分类不存在');
+			const [dup] = await pool.query('SELECT id FROM categories WHERE name = ? AND parent_id <=> ? AND id <> ?', [name, row[0].parent_id, id]);
+			if (dup.length) throw new ApiError(400, `同级下已有「${name}」，换个名字吧`);
+			await pool.query('UPDATE categories SET name = ?, updated_by = ? WHERE id = ?', [name, auth.username, id]);
 			return send(res, 200, { id });
 		}
 		if (m === 'DELETE') {
@@ -390,7 +404,7 @@ async function handle(req, res, url, body) {
 		await requirePerm(auth, 'btn:users:create');
 		if (!body.username || !body.password) throw new ApiError(400, '用户名和密码必填');
 		const [dup] = await pool.query('SELECT id FROM users WHERE username = ?', [body.username]);
-		if (dup.length) throw new ApiError(400, '用户名已存在');
+		if (dup.length) throw new ApiError(400, `用户名「${body.username}」已经有了，换个名字吧`);
 		const id = await createUser(body, auth.username);
 		return send(res, 200, { id, username: body.username });
 	}
@@ -462,8 +476,12 @@ async function handle(req, res, url, body) {
 	if (p === '/api/roles' && m === 'POST') {
 		const auth = await getAuth(req);
 		await requirePerm(auth, 'menu:permission:roles');
-		const [r] = await pool.query('INSERT INTO roles (code, name, remark, is_system) VALUES (?, ?, ?, 0)', [body.code, body.name, body.remark || '']);
-		return send(res, 200, { id: r.insertId, code: body.code, name: body.name, remark: body.remark || '' });
+		const code = String(body.code ?? '').trim();
+		if (!code || !body.name) throw new ApiError(400, '角色编码和名称必填');
+		const [dup] = await pool.query('SELECT id FROM roles WHERE code = ?', [code]);
+		if (dup.length) throw new ApiError(400, `角色编码「${code}」已经有了，换个编码吧`);
+		const [r] = await pool.query('INSERT INTO roles (code, name, remark, is_system) VALUES (?, ?, ?, 0)', [code, body.name, body.remark || '']);
+		return send(res, 200, { id: r.insertId, code, name: body.name, remark: body.remark || '' });
 	}
 	mm = p.match(/^\/api\/roles\/(\d+)\/permissions$/);
 	if (mm) {
