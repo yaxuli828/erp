@@ -105,12 +105,11 @@
 	}
 
 	async function remove(u) {
-		error = '';
 		try {
 			await api(`/api/units/${u.id}`, { method: 'DELETE' });
 			await load();
 		} catch (e) {
-			error = e.message;
+			showToast(e.message);
 		}
 	}
 
