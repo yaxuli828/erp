@@ -1,4 +1,5 @@
 mod auth;
+mod categories;
 mod health;
 mod rbac;
 mod units;
@@ -13,6 +14,7 @@ pub fn router(state: AppState) -> Router {
         .nest("/api/health", health::routes())
         .nest("/api/auth", auth::routes())
         .nest("/api/users", users::routes())
+        .nest("/api/categories", categories::routes())
         .nest("/api/units", units::routes())
         .nest("/api", rbac::routes())
         .with_state(state)

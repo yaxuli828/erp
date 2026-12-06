@@ -42,6 +42,9 @@
 					{#if session.can('menu:units')}
 						<a href="/products/units" class:active={page.url.pathname === '/products/units'}>单位维护</a>
 					{/if}
+					{#if session.can('menu:categories')}
+						<a href="/products/categories" class:active={page.url.pathname === '/products/categories'}>分类维护</a>
+					{/if}
 				</div>
 			</div>
 		{/if}
