@@ -25,7 +25,21 @@
 		updated_by: '修改人',
 		updated_at: '最后修改时间'
 	};
-	const COL_KEY = 'erp_units_columns';
+
+	// 列配置按登录账号隔离：每个操作员自己的调整只对自己生效
+	function currentUsername() {
+		try {
+			const token = localStorage.getItem('erp_token');
+			if (!token) return 'anon';
+			let b64 = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+			b64 += '='.repeat((4 - (b64.length % 4)) % 4);
+			const payload = JSON.parse(atob(b64));
+			return payload.username || 'anon';
+		} catch {
+			return 'anon';
+		}
+	}
+	const COL_KEY = `erp_units_columns_${currentUsername()}`;
 	const DEFAULT_COLS = Object.keys(COL_LABELS).map((key) => ({ key, visible: true }));
 
 	function loadCols() {
