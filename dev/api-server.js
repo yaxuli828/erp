@@ -225,7 +225,7 @@ async function handle(req, res, url, body) {
 	if (mm) {
 		const id = Number(mm[1]);
 		const auth = await getAuth(req);
-		const [rows] = await pool.query('SELECT source FROM units WHERE id = ?', [id]);
+		const [rows] = await pool.query('SELECT source, name FROM units WHERE id = ?', [id]);
 		if (!rows.length) throw new ApiError(404, '单位不存在');
 		if (rows[0].source === 'system') throw new ApiError(400, '系统内置单位不可修改');
 		if (m === 'PUT') {
@@ -240,6 +240,8 @@ async function handle(req, res, url, body) {
 		}
 		if (m === 'DELETE') {
 			await requirePerm(auth, 'btn:units:delete');
+			const [used] = await pool.query('SELECT id FROM products WHERE unit = ? LIMIT 1', [rows[0].name]);
+			if (used.length) throw new ApiError(400, `单位「${rows[0].name}」已被商品使用，不可删除`);
 			await pool.query('DELETE FROM units WHERE id = ?', [id]);
 			return send(res, 204);
 		}

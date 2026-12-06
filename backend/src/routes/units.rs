@@ -168,6 +168,16 @@ async fn remove(
     if row.source == "system" {
         return Err(AppError::Forbidden("系统内置单位不可删除".into()));
     }
+    let used: Option<(i64,)> = sqlx::query_as("SELECT id FROM products WHERE unit = ? LIMIT 1")
+        .bind(&row.name)
+        .fetch_optional(&state.db)
+        .await?;
+    if used.is_some() {
+        return Err(AppError::BadRequest(format!(
+            "单位「{}」已被商品使用，不可删除",
+            row.name
+        )));
+    }
     sqlx::query("DELETE FROM units WHERE id = ?")
         .bind(id)
         .execute(&state.db)

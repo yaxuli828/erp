@@ -188,6 +188,11 @@ async function main() {
 		check('删除商品成功', r.status === 204);
 		r = await api('GET', `/api/products/${delId}`);
 		check('删除后读取 404', r.status === 404);
+		r = await api('POST', '/api/products', { name: '引用单位品', category_id: zi.id, product_type: 'count', unit: '个' });
+		check('创建引用单位商品', r.status === 200);
+		const geUnit = (await api('GET', '/api/units')).data.find((u) => u.name === '个');
+		r = await api('DELETE', `/api/units/${geUnit.id}`);
+		check('被商品引用的单位不可删', r.status === 400);
 
 		// ---- 用户 ----
 		r = await api('POST', '/api/users', { username: 'u1', password: '123456', display_name: '用户一', role_ids: [1] });
