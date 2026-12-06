@@ -71,8 +71,8 @@
 	.dropdown { display: none; position: absolute; top: 100%; left: 0; min-width: 110px; background: #002140; border-radius: 4px; box-shadow: 0 2px 8px rgb(0 0 0 / 0.3); padding: 0.3rem 0; z-index: 10; }
 	.menu:hover .dropdown { display: block; }
 	/* 透明桥接区：填充下拉与主菜单之间的间隙，保持悬停连续 */
-	.menu::after { content: ''; position: absolute; top: 100%; left: 0; width: 100%; height: 6px; }
-	.dropdown { top: calc(100% + 6px); }
+	.menu::after { content: ''; position: absolute; top: 100%; left: 0; width: 100%; height: 2px; }
+	.dropdown { top: calc(100% + 2px); }
 	.dropdown a { display: block; padding: 0.4rem 0.9rem; }
 	.dropdown a:hover, .dropdown a.active { background: rgb(255 255 255 / 0.1); color: #fff; }
 	.spacer { flex: 1; }
