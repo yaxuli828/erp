@@ -69,6 +69,24 @@
 		handleFile(e.dataTransfer?.files?.[0]);
 	}
 
+	// 开发预览用：不依赖系统文件对话框，直接用模板示例行走一遍解析/预览/提交流程
+	const DEV = import.meta.env.DEV;
+
+	function loadSample() {
+		try {
+			const r = validate([headers, ...example], existing);
+			fileName = '示例数据（开发预览）';
+			items = r.items;
+			errors = r.errors;
+			warnings = r.warnings;
+			problems = r.problems;
+			failed = [];
+			created = 0;
+		} catch (e) {
+			showToast('示例数据解析失败：' + (e.message || e));
+		}
+	}
+
 	async function confirmSubmit() {
 		if (!items.length) return;
 		importing = true;
@@ -128,6 +146,11 @@
 				{/if}
 				<button type="button" class="tpl-btn" onclick={(e) => { e.stopPropagation(); downloadTemplate(headers, example, templateName); }}>下载导入模板</button>
 			</div>
+			{#if DEV}
+				<div class="sample-row">
+					<button type="button" class="sample-link" onclick={(e) => { e.stopPropagation(); loadSample(); }}>使用示例数据（开发预览）</button>
+				</div>
+			{/if}
 			<input type="file" accept=".xlsx,.xls,.csv" style="display:none" onchange={(e) => handleFile(e.target.files?.[0])} />
 		</div>
 
@@ -172,6 +195,9 @@
 	.dz-actions { display: flex; gap: 0.5rem; justify-content: center; margin-top: 0.6rem; }
 	.dz-actions button { margin-top: 0; }
 	.dropzone .tpl-btn { border: 1px solid #1677ff; color: #1677ff; }
+	.sample-row { margin-top: 0.5rem; text-align: center; }
+	.sample-link { background: none; border: none; padding: 0; color: #999; font-size: 0.8rem; text-decoration: underline; cursor: pointer; }
+	.sample-link:hover { color: #1677ff; }
 	.tpl-btn { padding: 0.3rem 0.8rem; border: 1px solid #1677ff; border-radius: 4px; background: #fff; color: #1677ff; cursor: pointer; }
 	.tpl-btn:hover { background: #f0f7ff; }
 	.import-preview { margin-top: 0.8rem; }
