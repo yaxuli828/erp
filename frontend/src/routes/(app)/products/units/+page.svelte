@@ -318,12 +318,6 @@
 							<button type="button" class="tpl-btn" onclick={() => downloadProblemFile(failRows)}>下载失败数据</button>
 						{/if}
 					</div>
-					<div class="tag-row">
-						{#each importItems.slice(0, 8) as it (it.name)}
-							<span class="tag">{it.name}{it.alias ? ' / ' + it.alias : ''}</span>
-						{/each}
-						{#if importItems.length > 8}<span class="muted">… 共 {importItems.length} 条</span>{/if}
-					</div>
 				</div>
 			{/if}
 
@@ -393,7 +387,6 @@
 	.import-modal { width: 640px; max-width: 94vw; max-height: 86vh; display: flex; flex-direction: column; }
 	.import-preview { margin-top: 0.8rem; }
 	.preview-line { display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; }
-	.tag-row { margin-top: 0.4rem; }
 	.tpl-row { margin-top: 0.6rem; text-align: center; }
 	.import-actions { margin-top: 1rem; }
 	.toast { position: fixed; top: 24px; left: 50%; transform: translateX(-50%); background: rgb(0 0 0 / 0.75); color: #fff; padding: 0.5rem 1.2rem; border-radius: 4px; font-size: 0.9rem; z-index: 100; }
