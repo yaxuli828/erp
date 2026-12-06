@@ -22,8 +22,9 @@
 			await goto('/');
 		} catch (e) {
 			if (e.status === 401) {
-				// 用户名或密码错误：输入框标红，不显示文字提示
-				invalid = true;
+				// 用户名或密码错误：输入框标红 + 卡片抖动，重新输入自动清除
+				invalid = false;
+				requestAnimationFrame(() => (invalid = true));
 			} else {
 				error = e.message;
 			}
@@ -34,7 +35,7 @@
 </script>
 
 <div class="wrap">
-	<form class="card" onsubmit={submit}>
+	<form class="card" class:shake={invalid} onsubmit={submit}>
 		<h1>ERP 系统</h1>
 
 		<label>
@@ -75,8 +76,16 @@
 	}
 	h1 { font-size: 1.4rem; margin: 0; }
 	label { display: flex; flex-direction: column; gap: 0.3rem; font-size: 0.9rem; }
-	input { padding: 0.5rem; border: 1px solid #ccc; border-radius: 4px; }
-	input.invalid { border-color: #e74c3c; box-shadow: 0 0 0 2px rgb(231 76 60 / 0.15); }
+	input { padding: 0.5rem; border: 1px solid #ccc; border-radius: 4px; transition: border-color 0.2s, box-shadow 0.2s, background 0.2s; }
+	input.invalid { border-color: #e74c3c; box-shadow: 0 0 0 3px rgb(231 76 60 / 0.25); background: #fff5f5; }
+	.card.shake { animation: shake 0.45s; }
+	@keyframes shake {
+		0%, 100% { transform: translateX(0); }
+		20% { transform: translateX(-8px); }
+		40% { transform: translateX(8px); }
+		60% { transform: translateX(-5px); }
+		80% { transform: translateX(5px); }
+	}
 	button { padding: 0.6rem; border: none; border-radius: 4px; background: #1677ff; color: #fff; cursor: pointer; }
 	button:disabled { background: #91caff; }
 	.error { color: #c0392b; margin: 0; font-size: 0.85rem; }
