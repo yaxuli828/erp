@@ -1,0 +1,16 @@
+# Rust
+backend/target/
+
+# Node
+frontend/node_modules/
+frontend/.svelte-kit/
+frontend/build/
+
+# 环境变量与本地配置
+.env
+*.local
+
+# 编辑器/系统
+.DS_Store
+.idea/
+.vscode/
