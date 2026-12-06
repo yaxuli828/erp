@@ -108,7 +108,7 @@
 </script>
 
 {#snippet node(c)}
-		<div class="tnode" style="padding-left: ${(c.level - 1) * 0.9 + 0.6}rem">
+		<div class="tnode" style="padding-left: ${(c.level - 1) * 1.2 + 0.6}rem">
 			{#if hasKids(c)}
 				<button
 					type="button"
@@ -245,11 +245,11 @@
 	.left-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.5rem; }
 	.cb-title { font-size: 0.85rem; color: #333; font-weight: 600; }
 	.tree { max-height: 62vh; overflow-y: auto; }
-	.tnode { display: flex; align-items: center; justify-content: space-between; gap: 0.4rem; padding-top: 0.35rem; padding-bottom: 0.35rem; padding-right: 0.4rem; font-size: 0.88rem; color: #333; cursor: pointer; border-radius: 0; }
+	.tnode { display: flex; align-items: center; gap: 0.4rem; padding-top: 0.35rem; padding-bottom: 0.35rem; padding-right: 0.4rem; font-size: 0.88rem; color: #333; cursor: pointer; border-radius: 0; }
 	.ttoggle { background: none; border: none; padding: 0; margin-right: 0.35rem; cursor: pointer; color: #666; display: flex; align-items: center; flex-shrink: 0; }
 	.ttoggle:hover { color: #1677ff; }
 	.tspacer { width: 14px; margin-right: 0.35rem; flex-shrink: 0; }
-	.tname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.tname { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
 	.tacts { display: flex; gap: 0.25rem; flex-shrink: 0; }
 	.tacts button { padding: 0.05rem 0.35rem; font-size: 0.75rem; border: 1px solid #d9d9d9; border-radius: 3px; background: #fff; color: #1677ff; cursor: pointer; }
 	.tacts button.danger { color: #c0392b; }
