@@ -205,8 +205,8 @@
 					class:dragging={dragIndex === i}
 					class:dragover={dragOver === i && dragIndex !== i}
 					draggable="true"
-					onstart={() => (dragIndex = i)}
-					onover={(e) => {
+					ondragstart={() => (dragIndex = i)}
+					ondragover={(e) => {
 						e.preventDefault();
 						dragOver = i;
 					}}
@@ -217,7 +217,7 @@
 						dragIndex = -1;
 						dragOver = -1;
 					}}
-					onend={() => {
+					ondragend={() => {
 						dragIndex = -1;
 						dragOver = -1;
 					}}
