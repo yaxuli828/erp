@@ -9,6 +9,8 @@
 	let toastTimer = null;
 	let saving = $state(false);
 	let expanded = $state({});
+	let query = $state('');
+	let applied = $state('');
 
 	const hasKids = (c) => byParent(c.id).length > 0;
 
@@ -17,6 +19,13 @@
 	let catForm = $state({ name: '', parent_id: null, parent_name: '' });
 	let showDel = $state(false);
 	let delTarget = $state(null);
+
+	const filteredCats = $derived(
+		cats.filter((c) => {
+			const q = applied.trim();
+			return !q || c.name.includes(q);
+		})
+	);
 
 	const tree = $derived([...cats].sort((a, b) => a.level - b.level || a.id - b.id));
 	const roots = $derived(tree.filter((c) => !c.parent_id));
@@ -156,7 +165,22 @@
 {#if toast}<div class="toast" role="alert">{toast}</div>{/if}
 
 <div class="toolbar">
-	<span></span>
+	{#if session.can('btn:categories:search')}
+		<div class="search">
+			<input
+				placeholder="搜索分类名称"
+				bind:value={query}
+				onkeydown={(e) => e.key === 'Enter' && (applied = query)}
+			/>
+			<button class="search-btn" onclick={() => (applied = query)} aria-label="搜索" title="搜索">
+				<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+					<circle cx="11" cy="11" r="7" /><line x1="16.5" y1="16.5" x2="21" y2="21" />
+				</svg>
+			</button>
+		</div>
+	{:else}
+		<span></span>
+	{/if}
 	{#if session.can('btn:categories:create')}
 		<button class="primary" onclick={startCreateRoot}>新增一级分类</button>
 	{/if}
@@ -186,7 +210,7 @@
 					</tr>
 				</thead>
 				<tbody>
-					{#each tree as c, i (c.id)}
+					{#each filteredCats as c, i (c.id)}
 						<tr>
 							<td>{i + 1}</td>
 							<td>{c.name}</td>
@@ -198,7 +222,7 @@
 							<td>{c.updated_at || '-'}</td>
 						</tr>
 					{:else}
-						<tr><td colspan="8" class="muted">暂无分类，请先在左侧新增</td></tr>
+						<tr><td colspan="8" class="muted">{applied ? '未找到匹配的分类' : '暂无分类，请先在左侧新增'}</td></tr>
 					{/each}
 				</tbody>
 			</table>
@@ -240,6 +264,11 @@
 <style>
 	h1 { font-size: 1.4rem; }
 	.toolbar { display: flex; gap: 0.8rem; align-items: center; justify-content: space-between; margin-bottom: 1rem; }
+	.search { position: relative; display: flex; align-items: center; }
+	.search input { width: 260px; padding: 0.45rem 2.2rem 0.45rem 0.7rem; border: 1px solid #ccc; border-radius: 4px; }
+	.search input:focus { outline: none; border-color: #1677ff; }
+	.search-btn { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); background: none; border: none; padding: 2px; cursor: pointer; color: #999; display: flex; align-items: center; }
+	.search-btn:hover { color: #1677ff; }
 	.split { display: flex; gap: 1rem; align-items: flex-start; }
 	.left-card { width: 320px; flex-shrink: 0; padding: 0.8rem; height: 480px; display: flex; flex-direction: column; }
 	.left-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.5rem; }
