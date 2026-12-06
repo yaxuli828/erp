@@ -30,7 +30,14 @@
 	<nav>
 		<span class="brand">ERP 系统</span>
 		<a href="/" class:active={page.url.pathname === '/'}>仪表盘</a>
-		<a href="/products" class:active={page.url.pathname === '/products'}>商品主数据</a>
+		<div class="menu" class:active={page.url.pathname.startsWith('/products')}>
+			<span>商品主数据</span>
+			<div class="dropdown">
+				<a href="/products/units" class:active={page.url.pathname === '/products/units'}>单位维护</a>
+				<a href="/products/categories" class:active={page.url.pathname === '/products/categories'}>分类维护</a>
+				<a href="/products" class:active={page.url.pathname === '/products'}>商品维护</a>
+			</div>
+		</div>
 		{#if user.role === 'admin'}
 			<a href="/users" class:active={page.url.pathname === '/users'}>用户管理</a>
 		{/if}
@@ -58,6 +65,14 @@
 	.brand { font-weight: 700; margin-right: 0.5rem; }
 	nav a { color: #ffffffb3; text-decoration: none; padding: 0.3rem 0.6rem; border-radius: 4px; }
 	nav a.active { background: #1677ff; color: #fff; }
+	.menu { position: relative; }
+	.menu > span { color: #ffffffb3; padding: 0.3rem 0.6rem; border-radius: 4px; display: inline-block; cursor: default; }
+	.menu.active > span { background: #1677ff; color: #fff; }
+	.menu:hover > span { color: #fff; }
+	.dropdown { display: none; position: absolute; top: 100%; left: 0; min-width: 110px; background: #002140; border-radius: 4px; box-shadow: 0 2px 8px rgb(0 0 0 / 0.3); padding: 0.3rem 0; z-index: 10; }
+	.menu:hover .dropdown { display: block; }
+	.dropdown a { display: block; padding: 0.4rem 0.9rem; }
+	.dropdown a:hover { background: #1677ff; color: #fff; }
 	.spacer { flex: 1; }
 	.who { font-size: 0.85rem; color: #ffffffb3; }
 	nav button { border: 1px solid #ffffff59; background: transparent; color: #fff; border-radius: 4px; padding: 0.25rem 0.7rem; cursor: pointer; }

@@ -1,6 +1,7 @@
 mod auth;
 mod health;
 mod items;
+mod meta;
 mod products;
 mod users;
 
@@ -17,5 +18,7 @@ pub fn router(state: AppState) -> Router {
         .nest("/api/items", items::routes().layer(middleware::from_fn(auth_guard)))
         .nest("/api/users", users::routes())
         .nest("/api/products", products::routes())
+        .nest("/api/units", meta::units::routes())
+        .nest("/api/categories", meta::categories::routes())
         .with_state(state)
 }
