@@ -282,7 +282,6 @@
 	.import-modal { width: 640px; max-width: 94vw; max-height: 86vh; display: flex; flex-direction: column; }
 	.import-preview { margin-top: 0.8rem; }
 	.preview-line { display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; }
-	.tpl-row { margin-top: 0.6rem; text-align: center; }
 	.import-actions { margin-top: 1rem; }
 	.toast { position: fixed; top: 24px; left: 50%; transform: translateX(-50%); background: rgb(0 0 0 / 0.75); color: #fff; padding: 0.5rem 1.2rem; border-radius: 4px; font-size: 0.9rem; z-index: 100; }
 </style>

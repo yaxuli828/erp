@@ -116,17 +116,19 @@
 		>
 			{#if fileName}
 				<p class="muted">已选择：{fileName}</p>
-				<button type="button" onclick={(e) => { e.stopPropagation(); reset(); }}>重选文件</button>
 			{:else}
 				<p>拖拽 Excel 文件到此处</p>
 				<p class="muted">支持 .xlsx / .xls / .csv，首行表头：{headers.join('、')}</p>
-				<button type="button" onclick={(e) => { e.stopPropagation(); document.querySelector('.import-modal input[type=file]')?.click(); }}>选择文件</button>
 			{/if}
+			<div class="dz-actions">
+				{#if fileName}
+					<button type="button" onclick={(e) => { e.stopPropagation(); reset(); }}>重选文件</button>
+				{:else}
+					<button type="button" onclick={(e) => { e.stopPropagation(); document.querySelector('.import-modal input[type=file]')?.click(); }}>选择文件</button>
+				{/if}
+				<button type="button" class="tpl-btn" onclick={(e) => { e.stopPropagation(); downloadTemplate(headers, example, templateName); }}>下载导入模板</button>
+			</div>
 			<input type="file" accept=".xlsx,.xls,.csv" style="display:none" onchange={(e) => handleFile(e.target.files?.[0])} />
-		</div>
-
-		<div class="tpl-row">
-			<button type="button" class="tpl-btn" onclick={() => downloadTemplate(headers, example, templateName)}>下载导入模板</button>
 		</div>
 
 		{#if fileName}
@@ -167,7 +169,9 @@
 	.dropzone.drag { border-color: #1677ff; background: #f0f7ff; }
 	.dropzone p { margin: 0.2rem 0; font-size: 0.9rem; }
 	.dropzone button { margin-top: 0.5rem; padding: 0.3rem 0.8rem; border: 1px solid #ccc; border-radius: 4px; background: #fff; cursor: pointer; }
-	.tpl-row { margin-top: 0.6rem; text-align: center; }
+	.dz-actions { display: flex; gap: 0.5rem; justify-content: center; margin-top: 0.6rem; }
+	.dz-actions button { margin-top: 0; }
+	.dropzone .tpl-btn { border: 1px solid #1677ff; color: #1677ff; }
 	.tpl-btn { padding: 0.3rem 0.8rem; border: 1px solid #1677ff; border-radius: 4px; background: #fff; color: #1677ff; cursor: pointer; }
 	.tpl-btn:hover { background: #f0f7ff; }
 	.import-preview { margin-top: 0.8rem; }
