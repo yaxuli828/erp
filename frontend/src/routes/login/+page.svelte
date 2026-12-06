@@ -83,7 +83,7 @@
 			needsInit ? register() : submit();
 		}}
 	>
-		<h1>ERP 系统</h1>
+		<h1>Login</h1>
 
 		{#if checking}
 			<p class="muted">加载中…</p>
