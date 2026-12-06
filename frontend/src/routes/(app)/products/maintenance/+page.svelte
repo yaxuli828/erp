@@ -33,6 +33,7 @@
 	let editProd = $state(null);
 	let editForm = $state({ name: '', category_id: 0, unit: '', spec: '', barcode: '', extras: [] });
 	let editSaving = $state(false);
+	let confirmDel = $state(false);
 
 	const catItems = $derived(
 		tree.map((c) => ({ value: c.id, label: '　'.repeat(c.level - 1) + c.name, text: c.name }))
@@ -108,6 +109,7 @@
 
 	async function openEdit(row) {
 		showEdit = true;
+		confirmDel = false;
 		editProd = null;
 		loadUnits();
 		try {
@@ -124,6 +126,19 @@
 		} catch (e) {
 			showToast(e.message);
 			showEdit = false;
+		}
+	}
+
+	async function confirmDelete() {
+		try {
+			await api(`/api/products/${editProd.id}`, { method: 'DELETE' });
+			showToast('商品已删除');
+			showEdit = false;
+			confirmDel = false;
+			await loadProducts();
+		} catch (e) {
+			showToast(e.message);
+			confirmDel = false;
 		}
 	}
 
@@ -383,6 +398,16 @@
 						<button type="button" class="bc-add" onclick={() => editForm.extras.push('')}>+ 添加附加条码</button>
 					</div>
 					<div class="actions">
+						{#if session.can('btn:maintenance:delete')}
+							{#if confirmDel}
+								<span class="del-confirm">确定删除该商品？</span>
+								<button type="button" class="danger" onclick={confirmDelete}>确认删除</button>
+								<button type="button" onclick={() => (confirmDel = false)}>取消</button>
+							{:else}
+								<button type="button" class="danger" onclick={() => (confirmDel = true)}>删除商品</button>
+							{/if}
+						{/if}
+						<span class="spacer"></span>
 						<button type="button" onclick={() => (showEdit = false)}>取消</button>
 						<button type="submit" class="primary" disabled={editSaving}>{editSaving ? '保存中…' : '保存'}</button>
 					</div>
@@ -479,7 +504,10 @@
 	.modal label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.85rem; color: #666; margin-bottom: 0.6rem; }
 	.modal input, .modal select { padding: 0.45rem; border: 1px solid #ccc; border-radius: 4px; }
 	.modal input:focus, .modal select:focus { outline: none; border-color: #1677ff; }
-	.modal .actions { display: flex; gap: 0.5rem; justify-content: flex-end; margin-top: 0.8rem; }
+	.modal .actions { display: flex; gap: 0.5rem; justify-content: flex-end; align-items: center; margin-top: 0.8rem; }
+	.modal .actions .spacer { flex: 1; }
+	.del-confirm { font-size: 0.85rem; color: #c0392b; }
+	button.danger { background: #fff; border-color: #d9d9d9; color: #c0392b; }
 	.bc-group { display: flex; flex-direction: column; }
 	.bc-title { display: block; font-size: 0.85rem; color: #666; margin-bottom: 0.6rem; }
 	.bc-row { display: flex; gap: 0.5rem; align-items: center; margin-bottom: 0.6rem; }

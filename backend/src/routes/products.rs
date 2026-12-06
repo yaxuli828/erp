@@ -1,5 +1,5 @@
 use axum::extract::{Path, Query, State};
-use axum::routing::{get, post, put};
+use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 
@@ -9,7 +9,9 @@ use crate::routes::rbac::require_perm;
 use crate::AppState;
 
 pub fn routes() -> Router<AppState> {
-    Router::new().route("/", get(list).post(create)).route("/{id}", get(get_one).put(update))
+    Router::new()
+        .route("/", get(list).post(create))
+        .route("/{id}", get(get_one).put(update).delete(remove))
 }
 
 #[derive(Debug, sqlx::FromRow, Serialize)]
@@ -376,4 +378,29 @@ async fn update(
         .fetch_one(&state.db)
         .await?;
     Ok(Json(row))
+}
+
+/// DELETE /api/products/{id} —— 删除商品（连同条码）
+async fn remove(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> AppResult<axum::http::StatusCode> {
+    require_perm(&auth, &state.db, "btn:maintenance:delete").await?;
+    let row: Option<(i64,)> = sqlx::query_as("SELECT id FROM products WHERE id = ?")
+        .bind(id)
+        .fetch_optional(&state.db)
+        .await?;
+    if row.is_none() {
+        return Err(AppError::NotFound("商品不存在".into()));
+    }
+    sqlx::query("DELETE FROM product_barcodes WHERE product_id = ?")
+        .bind(id)
+        .execute(&state.db)
+        .await?;
+    sqlx::query("DELETE FROM products WHERE id = ?")
+        .bind(id)
+        .execute(&state.db)
+        .await?;
+    Ok(axum::http::StatusCode::NO_CONTENT)
 }

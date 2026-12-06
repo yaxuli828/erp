@@ -509,6 +509,14 @@ async function handle(req, res, url, body) {
 			const [out] = await pool.query(PROD_SELECT + ' WHERE p.id = ?', [id]);
 			return send(res, 200, out[0]);
 		}
+		if (m === 'DELETE') {
+			await requirePerm(auth, 'btn:maintenance:delete');
+			const [rows] = await pool.query('SELECT id FROM products WHERE id = ?', [id]);
+			if (!rows.length) throw new ApiError(404, '商品不存在');
+			await pool.query('DELETE FROM product_barcodes WHERE product_id = ?', [id]);
+			await pool.query('DELETE FROM products WHERE id = ?', [id]);
+			return send(res, 204);
+		}
 	}
 
 	// ---- 用户 ----

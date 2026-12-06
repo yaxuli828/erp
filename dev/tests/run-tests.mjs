@@ -182,6 +182,12 @@ async function main() {
 		check('按 id 回读全部条码', r.status === 200 && r.data.barcodes.join(',') === 'BC001,BC002,BC003', r.data);
 		r = await api('PUT', `/api/products/${multiId}`, { name: '多条码商品改', category_id: zi.id, unit: '个', barcode: '', barcodes: ['BC009'] });
 		check('编辑后条码整体替换', r.status === 200 && r.data.barcode === 'BC009' && r.data.extra_count === 0, r.data);
+		r = await api('POST', '/api/products', { name: '待删除商品', category_id: zi.id, product_type: 'count', unit: '个' });
+		const delId = r.data.id;
+		r = await api('DELETE', `/api/products/${delId}`);
+		check('删除商品成功', r.status === 204);
+		r = await api('GET', `/api/products/${delId}`);
+		check('删除后读取 404', r.status === 404);
 
 		// ---- 用户 ----
 		r = await api('POST', '/api/users', { username: 'u1', password: '123456', display_name: '用户一', role_ids: [1] });
@@ -200,7 +206,7 @@ async function main() {
 		r = await api('GET', '/api/roles');
 		check('角色含 admin', r.status === 200 && r.data.some((x) => x.code === 'admin'));
 		r = await api('GET', '/api/permissions');
-		check('权限种子 41 条', r.status === 200 && r.data.length === 41, r.data?.length);
+		check('权限种子 42 条', r.status === 200 && r.data.length === 42, r.data?.length);
 		r = await api('PUT', '/api/roles/1/permissions', { states: { 'menu:dashboard': 'allow' } });
 		check('保存角色权限成功', r.status === 200);
 		r = await api('GET', '/api/roles/1/permissions');
