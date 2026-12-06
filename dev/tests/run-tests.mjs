@@ -150,6 +150,16 @@ async function main() {
 		check('按分类过滤正确', r.status === 200 && r.data.length === 1 && r.data[0].id === prodId, r.data);
 		r = await api('GET', '/api/products?q=测试');
 		check('搜索命中 2 条', r.status === 200 && r.data.length === 2, r.data?.length);
+		r = await api('POST', '/api/products', { name: '别名商品', category_id: gen.id, product_type: 'weight', unit: 'kg' });
+		check('第二条计重商品创建成功', r.status === 200);
+		r = await api('PUT', `/api/products/${prodId}`, { name: '别名商品', category_id: gen.id, unit: 'kg' });
+		check('编辑重名被拒', r.status === 400);
+		r = await api('PUT', `/api/products/${prodId}`, { name: '计重品改名', category_id: gen.id, unit: 'kg' });
+		check('商品编辑成功', r.status === 200 && r.data.name === '计重品改名', r.data);
+		r = await api('PUT', `/api/products/${prodId}`, { name: '计重品改名', category_id: gen.id, unit: '个' });
+		check('编辑单位不匹配被拒', r.status === 400);
+		r = await api('GET', `/api/products/${prodId}`);
+		check('按 id 读取商品', r.status === 200 && r.data.code === 'SP0000000001');
 
 		// ---- 用户 ----
 		r = await api('POST', '/api/users', { username: 'u1', password: '123456', display_name: '用户一', role_ids: [1] });
@@ -168,7 +178,7 @@ async function main() {
 		r = await api('GET', '/api/roles');
 		check('角色含 admin', r.status === 200 && r.data.some((x) => x.code === 'admin'));
 		r = await api('GET', '/api/permissions');
-		check('权限种子 40 条', r.status === 200 && r.data.length === 40, r.data?.length);
+		check('权限种子 41 条', r.status === 200 && r.data.length === 41, r.data?.length);
 		r = await api('PUT', '/api/roles/1/permissions', { states: { 'menu:dashboard': 'allow' } });
 		check('保存角色权限成功', r.status === 200);
 		r = await api('GET', '/api/roles/1/permissions');

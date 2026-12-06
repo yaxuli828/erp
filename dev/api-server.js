@@ -418,6 +418,45 @@ async function handle(req, res, url, body) {
 		const [rows] = await pool.query(PROD_SELECT + ' WHERE p.id = ?', [ins.insertId]);
 		return send(res, 200, rows[0]);
 	}
+	mm = p.match(/^\/api\/products\/(\d+)$/);
+	if (mm) {
+		const id = Number(mm[1]);
+		const auth = await getAuth(req);
+		if (m === 'GET') {
+			await requirePerm(auth, 'menu:maintenance');
+			const [rows] = await pool.query(PROD_SELECT + ' WHERE p.id = ?', [id]);
+			if (!rows.length) throw new ApiError(404, '商品不存在');
+			return send(res, 200, rows[0]);
+		}
+		if (m === 'PUT') {
+			await requirePerm(auth, 'btn:maintenance:update');
+			const [rows] = await pool.query('SELECT product_type FROM products WHERE id = ?', [id]);
+			if (!rows.length) throw new ApiError(404, '商品不存在');
+			const type = rows[0].product_type;
+			const name = String(body.name ?? '').trim();
+			if (!name) throw new ApiError(400, '商品名称不能为空');
+			const cid = Number(body.category_id);
+			if (!cid) throw new ApiError(400, '请选择分类');
+			const [cat] = await pool.query('SELECT id FROM categories WHERE id = ?', [cid]);
+			if (!cat.length) throw new ApiError(400, '分类不存在');
+			const [dup] = await pool.query('SELECT id FROM products WHERE name = ? AND category_id = ? AND id <> ?', [name, cid, id]);
+			if (dup.length) throw new ApiError(400, `该分类下已存在同名商品「${name}」`);
+			const unit = String(body.unit ?? '').trim();
+			if (unit) {
+				const [u] = await pool.query('SELECT unit_type FROM units WHERE name = ?', [unit]);
+				if (!u.length) throw new ApiError(400, `单位「${unit}」不存在，请先在单位维护中添加`);
+				if (u[0].unit_type !== (type === 'weight' ? 'weight' : 'count')) {
+					throw new ApiError(400, `单位「${unit}」与商品类型不匹配`);
+				}
+			}
+			await pool.query(
+				'UPDATE products SET name = ?, category_id = ?, unit = ?, spec = ?, barcode = ?, updated_by = ? WHERE id = ?',
+				[name, cid, unit, String(body.spec ?? '').trim(), String(body.barcode ?? '').trim(), auth.username, id]
+			);
+			const [out] = await pool.query(PROD_SELECT + ' WHERE p.id = ?', [id]);
+			return send(res, 200, out[0]);
+		}
+	}
 
 	// ---- 用户 ----
 	if (p === '/api/users' && m === 'GET') {

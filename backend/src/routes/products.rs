@@ -1,5 +1,5 @@
-use axum::extract::{Query, State};
-use axum::routing::{get, post};
+use axum::extract::{Path, Query, State};
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 
@@ -9,7 +9,7 @@ use crate::routes::rbac::require_perm;
 use crate::AppState;
 
 pub fn routes() -> Router<AppState> {
-    Router::new().route("/", get(list).post(create))
+    Router::new().route("/", get(list).post(create)).route("/{id}", get(get_one).put(update))
 }
 
 #[derive(Debug, sqlx::FromRow, Serialize)]
@@ -180,6 +180,104 @@ async fn create(
     .execute(&state.db)
     .await?
     .last_insert_id() as i64;
+
+    let row = sqlx::query_as::<_, Product>(&format!("{SELECT_ALL} WHERE p.id = ?"))
+        .bind(id)
+        .fetch_one(&state.db)
+        .await?;
+    Ok(Json(row))
+}
+/// GET /api/products/{id} —— 单个商品（编辑页加载）
+async fn get_one(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> AppResult<Json<Product>> {
+    require_perm(&auth, &state.db, "menu:maintenance").await?;
+    let row = sqlx::query_as::<_, Product>(&format!("{SELECT_ALL} WHERE p.id = ?"))
+        .bind(id)
+        .fetch_optional(&state.db)
+        .await?;
+    let row = row.ok_or_else(|| AppError::NotFound("商品不存在".into()))?;
+    Ok(Json(row))
+}
+
+/// PUT /api/products/{id} —— 编辑商品（类型不可改，单位按现有类型校验）
+async fn update(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(p): Json<ProductInput>,
+) -> AppResult<Json<Product>> {
+    require_perm(&auth, &state.db, "btn:maintenance:update").await?;
+    let cur: Option<(String,)> =
+        sqlx::query_as("SELECT product_type FROM products WHERE id = ?")
+            .bind(id)
+            .fetch_optional(&state.db)
+            .await?;
+    let (ty,) = cur.ok_or_else(|| AppError::NotFound("商品不存在".into()))?;
+
+    let name = p.name.trim().to_string();
+    if name.is_empty() {
+        return Err(AppError::BadRequest("商品名称不能为空".into()));
+    }
+    let cat: Option<(i64,)> = sqlx::query_as("SELECT id FROM categories WHERE id = ?")
+        .bind(p.category_id)
+        .fetch_optional(&state.db)
+        .await?;
+    if cat.is_none() {
+        return Err(AppError::NotFound("分类不存在".into()));
+    }
+    let dup: Option<(i64,)> = sqlx::query_as(
+        "SELECT id FROM products WHERE name = ? AND category_id = ? AND id <> ?",
+    )
+    .bind(&name)
+    .bind(p.category_id)
+    .bind(id)
+    .fetch_optional(&state.db)
+    .await?;
+    if dup.is_some() {
+        return Err(AppError::BadRequest(format!(
+            "该分类下已存在同名商品「{name}」"
+        )));
+    }
+
+    let unit = p
+        .unit
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("")
+        .to_string();
+    if !unit.is_empty() {
+        let u: Option<(String,)> = sqlx::query_as("SELECT unit_type FROM units WHERE name = ?")
+            .bind(&unit)
+            .fetch_optional(&state.db)
+            .await?;
+        let (ut,) = u.ok_or_else(|| {
+            AppError::BadRequest(format!("单位「{unit}」不存在，请先在单位维护中添加"))
+        })?;
+        if ut != ty {
+            return Err(AppError::BadRequest(format!(
+                "单位「{unit}」与商品类型不匹配"
+            )));
+        }
+    }
+
+    let spec = p.spec.as_deref().map(str::trim).unwrap_or("").to_string();
+    let barcode = p.barcode.as_deref().map(str::trim).unwrap_or("").to_string();
+    sqlx::query(
+        "UPDATE products SET name = ?, category_id = ?, unit = ?, spec = ?, barcode = ?, updated_by = ? WHERE id = ?",
+    )
+    .bind(&name)
+    .bind(p.category_id)
+    .bind(&unit)
+    .bind(&spec)
+    .bind(&barcode)
+    .bind(&auth.username)
+    .bind(id)
+    .execute(&state.db)
+    .await?;
 
     let row = sqlx::query_as::<_, Product>(&format!("{SELECT_ALL} WHERE p.id = ?"))
         .bind(id)

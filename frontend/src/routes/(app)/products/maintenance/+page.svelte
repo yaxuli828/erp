@@ -140,7 +140,12 @@
 {#snippet prodCell({ row, col })}
 	{#if col.key === 'product_type'}
 		<span class="tag {row.product_type === 'weight' ? 'tag-w' : 'tag-c'}">{typeName(row.product_type)}</span>
-	{:else if col.key === 'code'}{row.code || '-'}
+	{:else if col.key === 'code'}
+		{#if session.can('btn:maintenance:update')}
+			<button type="button" class="codelink" onclick={() => goto(`/products/maintenance/${row.id}`)}>{row.code || '-'}</button>
+		{:else}
+			{row.code || '-'}
+		{/if}
 	{:else if col.key === 'name'}{row.name}
 	{:else if col.key === 'category_name'}{row.category_name || '-'}
 	{:else if col.key === 'unit'}{row.unit || '-'}
@@ -317,6 +322,8 @@
 	.tname:hover { color: #1677ff; }
 	.tname.all { font-weight: 600; }
 	.right-card { flex: 1; min-width: 0; }
+	.codelink { background: none; border: none; padding: 0; color: #1677ff; text-decoration: underline; cursor: pointer; font: inherit; }
+	.codelink:hover { color: #4096ff; }
 	.tag { display: inline-block; padding: 0.05rem 0.45rem; border-radius: 3px; font-size: 0.78rem; }
 	.tag-w { background: #fff7e6; color: #d46b08; }
 	.tag-c { background: #e6f4ff; color: #1677ff; }
