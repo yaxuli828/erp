@@ -77,6 +77,14 @@
 	}
 
 	async function saveRole() {
+		if (!roleForm.code.trim()) {
+			showToast('角色编码不能为空');
+			return;
+		}
+		if (!roleForm.name.trim()) {
+			showToast('角色名称不能为空');
+			return;
+		}
 		saving = true;
 		try {
 			if (roleEditId) {
@@ -242,8 +250,8 @@
 			<h2>{roleEditId ? '配置权限' : '新增角色'}</h2>
 			<form onsubmit={(e) => { e.preventDefault(); saveRole(); }}>
 				<div class="row3">
-					<label>编码 *<input bind:value={roleForm.code} disabled={!!roleEditId} autocomplete="off" required /></label>
-					<label>名称 *<input bind:value={roleForm.name} autocomplete="off" required /></label>
+					<label>编码 *<input bind:value={roleForm.code} disabled={!!roleEditId} autocomplete="off" /></label>
+					<label>名称 *<input bind:value={roleForm.name} autocomplete="off" /></label>
 					<label>备注<input bind:value={roleForm.remark} autocomplete="off" /></label>
 				</div>
 				<PermConfig perms={perms} bind:states />

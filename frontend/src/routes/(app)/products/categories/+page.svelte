@@ -127,6 +127,10 @@
 	}
 
 	async function saveCat() {
+		if (!catForm.name.trim()) {
+			showToast('分类名称不能为空');
+			return;
+		}
 		saving = true;
 		try {
 			if (catEditId) {
@@ -319,7 +323,7 @@
 				{#if catForm.parent_id}
 					<p class="muted parent-line">上级分类：{catForm.parent_name}</p>
 				{/if}
-				<label>分类名称 *<input bind:value={catForm.name} autocomplete="off" required /></label>
+				<label>分类名称 *<input bind:value={catForm.name} autocomplete="off" /></label>
 				<div class="actions">
 					<button type="button" onclick={() => (showCat = false)}>取消</button>
 					<button type="submit" class="primary" disabled={saving}>{saving ? '保存中…' : '保存'}</button>
