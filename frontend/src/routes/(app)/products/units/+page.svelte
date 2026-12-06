@@ -47,14 +47,17 @@
 		col.visible = !col.visible;
 		saveCols();
 	}
-	function moveCol(i, dir) {
-		const j = i + dir;
-		if (j < 0 || j >= colConfig.length) return;
+	function reorder(from, to) {
+		if (from === to || from < 0 || to < 0 || from >= colConfig.length || to >= colConfig.length) return;
 		const arr = colConfig;
-		[arr[i], arr[j]] = [arr[j], arr[i]];
-		colConfig = arr;
+		const [item] = arr.splice(from, 1);
+		arr.splice(to, 0, item);
+		colConfig = [...arr];
 		saveCols();
 	}
+
+	let dragIndex = $state(-1);
+	let dragOver = $state(-1);
 	const visibleCols = $derived(colConfig.filter((c) => c.visible));
 
 	// ---- 数据 ----
@@ -195,16 +198,41 @@
 	<div class="overlay" onclick={() => (showCols = false)}>
 		<div class="modal" role="dialog" aria-modal="true" onclick={(e) => e.stopPropagation()}>
 			<h2>列设置</h2>
-			<p class="hint">勾选要显示的列，用 ↑↓ 调整顺序；操作列固定显示、不受影响</p>
+			<p class="hint">勾选要显示的列；<b>按住行拖动</b>可调整顺序；操作列固定显示、不受影响</p>
 			{#each colConfig as col, i (col.key)}
-				<div class="col-row">
+				<div
+					class="col-row"
+					class:dragging={dragIndex === i}
+					class:dragover={dragOver === i && dragIndex !== i}
+					draggable="true"
+					onstart={() => (dragIndex = i)}
+					onover={(e) => {
+						e.preventDefault();
+						dragOver = i;
+					}}
+					ondragenter={(e) => e.preventDefault()}
+					ondrop={(e) => {
+						e.preventDefault();
+						reorder(dragIndex, i);
+						dragIndex = -1;
+						dragOver = -1;
+					}}
+					onend={() => {
+						dragIndex = -1;
+						dragOver = -1;
+					}}
+				>
+					<span class="grip" title="拖动排序">
+						<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+							<circle cx="9" cy="6" r="1.6" /><circle cx="15" cy="6" r="1.6" />
+							<circle cx="9" cy="12" r="1.6" /><circle cx="15" cy="12" r="1.6" />
+							<circle cx="9" cy="18" r="1.6" /><circle cx="15" cy="18" r="1.6" />
+						</svg>
+					</span>
 					<label class="cb">
 						<input type="checkbox" checked={col.visible} onchange={() => toggleCol(col)} />
 						{COL_LABELS[col.key]}
 					</label>
-					<span class="sp"></span>
-					<button disabled={i === 0} onclick={() => moveCol(i, -1)} aria-label="上移">↑</button>
-					<button disabled={i === colConfig.length - 1} onclick={() => moveCol(i, 1)} aria-label="下移">↓</button>
 				</div>
 			{/each}
 			<div class="actions">
@@ -300,12 +328,13 @@
 	.modal input:focus { outline: none; border-color: #1677ff; }
 	.modal .actions { display: flex; gap: 0.5rem; justify-content: flex-end; margin-top: 0.8rem; }
 	.hint { font-size: 0.8rem; color: #999; margin: 0 0 0.8rem; }
-	.col-row { display: flex; align-items: center; gap: 0.4rem; padding: 0.35rem 0; border-bottom: 1px solid #f0f0f0; }
-	.col-row .cb { display: flex; align-items: center; gap: 0.4rem; font-size: 0.85rem; color: #333; margin: 0; flex-direction: row; }
+	.col-row { display: flex; align-items: center; gap: 0.5rem; padding: 0.4rem 0.2rem; border-bottom: 1px solid #f0f0f0; cursor: grab; }
+	.col-row:active { cursor: grabbing; }
+	.col-row.dragging { opacity: 0.45; }
+	.col-row.dragover { border-top: 2px solid #1677ff; }
+	.col-row .grip { color: #bbb; display: flex; align-items: center; }
+	.col-row .cb { display: flex; align-items: center; gap: 0.4rem; font-size: 0.85rem; color: #333; margin: 0; flex-direction: row; cursor: pointer; }
 	.col-row .cb input { padding: 0; }
-	.col-row .sp { flex: 1; }
-	.col-row button { padding: 0.15rem 0.5rem; border: 1px solid #d9d9d9; border-radius: 4px; background: #fff; cursor: pointer; }
-	.col-row button:disabled { color: #ccc; cursor: default; }
 	.table-card { background: #fff; border-radius: 8px; box-shadow: 0 1px 4px rgb(0 0 0 / 0.06); overflow-x: auto; }
 	table { border-collapse: separate; border-spacing: 0; width: 100%; }
 	th { background: #f5f7fa; color: #666; font-size: 0.85rem; font-weight: 600; text-align: left; padding: 0.65rem 0.9rem; white-space: nowrap; }
