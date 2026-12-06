@@ -133,13 +133,17 @@
 {#if error}<p class="error">{error}</p>{/if}
 {#if toast}<div class="toast" role="alert">{toast}</div>{/if}
 
+<div class="toolbar">
+	<span></span>
+	{#if session.can('btn:categories:create')}
+		<button class="primary" onclick={startCreateRoot}>新增一级分类</button>
+	{/if}
+</div>
+
 <div class="split">
 	<div class="left-card table-card">
 		<div class="left-head">
 			<span class="cb-title">分类树</span>
-			{#if session.can('btn:categories:create')}
-				<button class="primary small" onclick={startCreateRoot}>新增一级分类</button>
-			{/if}
 		</div>
 		<div class="tree">
 			{#each roots as r (r.id)}
@@ -213,6 +217,7 @@
 
 <style>
 	h1 { font-size: 1.4rem; }
+	.toolbar { display: flex; gap: 0.8rem; align-items: center; justify-content: space-between; margin-bottom: 1rem; }
 	.split { display: flex; gap: 1rem; align-items: flex-start; }
 	.left-card { width: 320px; flex-shrink: 0; padding: 0.8rem; }
 	.left-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.5rem; }
