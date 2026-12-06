@@ -241,10 +241,10 @@
 	h1 { font-size: 1.4rem; }
 	.toolbar { display: flex; gap: 0.8rem; align-items: center; justify-content: space-between; margin-bottom: 1rem; }
 	.split { display: flex; gap: 1rem; align-items: flex-start; }
-	.left-card { width: 320px; flex-shrink: 0; padding: 0.8rem; }
+	.left-card { width: 320px; flex-shrink: 0; padding: 0.8rem; height: 480px; display: flex; flex-direction: column; }
 	.left-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.5rem; }
 	.cb-title { font-size: 0.85rem; color: #333; font-weight: 600; }
-	.tree { max-height: 62vh; overflow-y: auto; }
+	.tree { flex: 1; overflow-y: auto; }
 	.tnode.lv1 { margin-left: 0; }
 	.tnode.lv2 { margin-left: 12px; }
 	.tnode.lv3 { margin-left: 24px; }
