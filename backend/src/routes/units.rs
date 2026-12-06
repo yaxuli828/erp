@@ -1,5 +1,5 @@
 use axum::extract::{Path, Query, State};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -49,6 +49,7 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/", get(list).post(create))
         .route("/convert", get(convert))
+        .route("/import", post(import))
         .route("/{id}", axum::routing::put(update).delete(remove))
 }
 
@@ -172,6 +173,68 @@ async fn remove(
         .execute(&state.db)
         .await?;
     Ok(axum::http::StatusCode::NO_CONTENT)
+}
+
+/// POST /api/units/import —— Excel 导入单位
+#[derive(Debug, Deserialize)]
+pub struct ImportItem {
+    pub name: String,
+    #[serde(default)]
+    pub alias: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ImportPayload {
+    pub items: Vec<ImportItem>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ImportResult {
+    pub total: usize,
+    pub created: usize,
+    pub duplicated: Vec<String>,
+    pub invalid: Vec<String>,
+}
+
+async fn import(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Json(p): Json<ImportPayload>,
+) -> AppResult<Json<ImportResult>> {
+    crate::routes::rbac::require_perm(&auth, &state.db, "btn:units:import").await?;
+
+    let existing: Vec<(String,)> = sqlx::query_as("SELECT name FROM units").fetch_all(&state.db).await?;
+    let mut seen: std::collections::HashSet<String> = existing.into_iter().map(|r| r.0).collect();
+
+    let mut result = ImportResult {
+        total: p.items.len(),
+        created: 0,
+        duplicated: vec![],
+        invalid: vec![],
+    };
+
+    for (i, item) in p.items.iter().enumerate() {
+        let name = item.name.trim().to_string();
+        if name.is_empty() {
+            result.invalid.push(format!("第 {} 行：名称为空", i + 1));
+            continue;
+        }
+        if !seen.insert(name.clone()) {
+            result.duplicated.push(format!("第 {} 行：{name} 已存在", i + 1));
+            continue;
+        }
+        sqlx::query("INSERT INTO units (name, unit_type, base_rate, source, alias, created_by, updated_by)
+             VALUES (?, 'count', 1, 'custom', ?, ?, ?)")
+            .bind(&name)
+            .bind(item.alias.as_deref().unwrap_or("").trim())
+            .bind(&auth.username)
+            .bind(&auth.username)
+            .execute(&state.db)
+            .await?;
+        result.created += 1;
+    }
+
+    Ok(Json(result))
 }
 
 /// GET /api/units/convert?from=&to=&qty= —— 计重单位两两转换（系统内置换算率派生）

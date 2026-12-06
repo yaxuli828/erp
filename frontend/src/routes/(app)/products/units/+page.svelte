@@ -3,6 +3,7 @@
 	import { api } from '$lib/api';
 	import { session } from '$lib/session.svelte.js';
 	import DataTable from '$lib/DataTable.svelte';
+	import { parseUnitFile } from '$lib/unitsImport.js';
 
 	let list = $state([]);
 	let query = $state('');
@@ -14,6 +15,14 @@
 	let form = $state({ name: '', alias: '' });
 	let toast = $state('');
 	let toastTimer = null;
+
+	// ---- 单位导入 ----
+	let showImport = $state(false);
+	let importing = $state(false);
+	let importDrag = $state(false);
+	let importFileName = $state('');
+	let importItems = $state([]);
+	let importErrors = $state([]);
 
 	// 列定义：perm 为列级数据权限码；ops 为固定操作列
 	const COLUMNS = [
@@ -104,6 +113,52 @@
 		}
 	}
 
+	async function handleImportFile(file) {
+		if (!file) return;
+		const ok = /\.(xlsx|xls|csv)$/i.test(file.name);
+		if (!ok) {
+			showToast('仅支持 .xlsx / .xls / .csv 文件');
+			return;
+		}
+		importFileName = file.name;
+		try {
+			const { items, errors } = await parseUnitFile(file);
+			importItems = items;
+			importErrors = errors;
+		} catch (e) {
+			showToast('文件解析失败：' + (e.message || e));
+			importItems = [];
+			importErrors = [];
+		}
+	}
+
+	function onDrop(e) {
+		importDrag = false;
+		const file = e.dataTransfer?.files?.[0];
+		handleImportFile(file);
+	}
+
+	async function confirmImport() {
+		if (!importItems.length) return;
+		importing = true;
+		try {
+			const r = await api('/api/units/import', {
+				method: 'POST',
+				body: JSON.stringify({ items: importItems })
+			});
+			showToast(`导入完成：新增 ${r.created} 条，重复 ${r.duplicated.length} 条，无效 ${r.invalid.length} 条`);
+			showImport = false;
+			importFileName = '';
+			importItems = [];
+			importErrors = [];
+			await load();
+		} catch (e) {
+			showToast(e.message);
+		} finally {
+			importing = false;
+		}
+	}
+
 	load();
 </script>
 
@@ -152,9 +207,14 @@
 			</button>
 		</div>
 	{/if}
-	{#if session.can('btn:units:create')}
-		<button class="primary" onclick={startCreate}>新增单位</button>
-	{/if}
+	<div class="btn-group">
+		{#if session.can('btn:units:import')}
+			<button onclick={() => { showImport = true; }}>单位导入</button>
+		{/if}
+		{#if session.can('btn:units:create')}
+			<button class="primary" onclick={startCreate}>新增单位</button>
+		{/if}
+	</div>
 </div>
 
 {#if toast}
@@ -182,6 +242,62 @@
 		<button disabled={page <= 1} onclick={() => page--}>上一页</button>
 		<span>第 {page} / {totalPages} 页</span>
 		<button disabled={page >= totalPages} onclick={() => page++}>下一页</button>
+	</div>
+{/if}
+
+{#if showImport}
+	<div class="overlay" onclick={() => (showImport = false)}>
+		<div class="modal" role="dialog" aria-modal="true" onclick={(e) => e.stopPropagation()}>
+			<h2>单位导入</h2>
+			<div
+				class="dropzone"
+				class:drag={importDrag}
+				ondragover={(e) => { e.preventDefault(); importDrag = true; }}
+				ondragleave={() => (importDrag = false)}
+				ondrop={onDrop}
+			>
+				{#if importFileName}
+					<p class="muted">已选择：{importFileName}</p>
+					<button type="button" onclick={() => { importFileName = ''; importItems = []; importErrors = []; }}>重选文件</button>
+				{:else}
+					<p>拖拽 Excel 文件到此处</p>
+					<p class="muted">或点击选择文件（.xlsx / .xls / .csv，首行表头：名称、别名）</p>
+				{/if}
+				<input type="file" accept=".xlsx,.xls,.csv" style="display:none"
+					onchange={(e) => handleImportFile(e.target.files?.[0])} />
+			</div>
+			{#if !importFileName}
+				<div class="actions" style="justify-content: center;">
+					<button type="button" onclick={() => {
+						const inp = document.querySelector('.dropzone input[type=file]');
+						if (inp) inp.click();
+					}}>选择文件</button>
+				</div>
+			{/if}
+			{#if importItems.length || importErrors.length}
+				<div class="import-preview">
+					<p class="cb-title">预览（{importItems.length} 条有效）</p>
+					{#each importItems.slice(0, 5) as it (it.name)}
+						<span class="tag">{it.name}{it.alias ? ' / ' + it.alias : ''}</span>
+					{/each}
+					{#if importItems.length > 5}<span class="muted">… 共 {importItems.length} 条</span>{/if}
+					{#if importErrors.length}
+						<p class="error" style="margin-top: 0.5rem;">{importErrors.join('；')}</p>
+					{/if}
+				</div>
+				<div class="actions">
+					<button type="button" onclick={() => (showImport = false)}>取消</button>
+					<button type="button" class="primary" disabled={importing || !importItems.length} onclick={confirmImport}>
+						{importing ? '导入中…' : `确认导入（${importItems.length} 条）`}
+					</button>
+				</div>
+			{/if}
+			{#if importFileName && !importItems.length && !importErrors.length}
+				<div class="actions">
+					<button type="button" onclick={() => (showImport = false)}>关闭</button>
+				</div>
+			{/if}
+		</div>
 	</div>
 {/if}
 
@@ -227,5 +343,11 @@
 	.modal input { padding: 0.45rem; border: 1px solid #ccc; border-radius: 4px; }
 	.modal input:focus { outline: none; border-color: #1677ff; }
 	.modal .actions { display: flex; gap: 0.5rem; justify-content: flex-end; margin-top: 0.8rem; }
+	.btn-group { display: flex; gap: 0.5rem; }
+	.dropzone { border: 2px dashed #d9d9d9; border-radius: 8px; padding: 1.4rem 1rem; text-align: center; cursor: pointer; }
+	.dropzone.drag { border-color: #1677ff; background: #f0f7ff; }
+	.dropzone p { margin: 0.2rem 0; font-size: 0.9rem; }
+	.dropzone button { margin-top: 0.5rem; padding: 0.3rem 0.8rem; border: 1px solid #ccc; border-radius: 4px; background: #fff; cursor: pointer; }
+	.import-preview { margin-top: 0.8rem; }
 	.toast { position: fixed; top: 24px; left: 50%; transform: translateX(-50%); background: rgb(0 0 0 / 0.75); color: #fff; padding: 0.5rem 1.2rem; border-radius: 4px; font-size: 0.9rem; z-index: 100; }
 </style>
