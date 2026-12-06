@@ -278,14 +278,15 @@
 						{#if r.is_system}<span class="tag system">系统内置</span>{:else}<span class="tag">自定义</span>{/if}
 					</td>
 					<td class="ops">
-						{#if session.can('menu:permission')}
+						{#if r.is_system}
 							<button onclick={() => openPerms(r)}>配置权限</button>
-						{/if}
-						{#if session.can('btn:permission:update') && !r.is_system}
-							<button onclick={() => startEditRole(r)}>编辑</button>
-						{/if}
-						{#if session.can('btn:permission:delete') && !r.is_system}
-							<button class="danger" onclick={() => deleteRole(r)}>删除</button>
+						{:else}
+							{#if session.can('btn:permission:update')}
+								<button onclick={() => startEditRole(r)}>配置权限</button>
+							{/if}
+							{#if session.can('btn:permission:delete')}
+								<button class="danger" onclick={() => deleteRole(r)}>删除</button>
+							{/if}
 						{/if}
 					</td>
 				</tr>
@@ -330,7 +331,7 @@
 {#if showRole}
 	<div class="overlay" onclick={() => (showRole = false)}>
 		<div class="modal xwide" role="dialog" aria-modal="true" onclick={(e) => e.stopPropagation()}>
-			<h2>{roleEditId ? '编辑角色' : '新增角色'}</h2>
+			<h2>{roleEditId ? '配置权限' : '新增角色'}</h2>
 			<form onsubmit={(e) => { e.preventDefault(); saveRole(); }}>
 				<div class="row3">
 					<label>编码 *<input bind:value={roleForm.code} disabled={!!roleEditId} required /></label>
