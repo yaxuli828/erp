@@ -120,6 +120,7 @@
 	const typeName = (t) => (t === 'weight' ? '计重' : '计数');
 
 	const PROD_COLUMNS = [
+		{ key: 'code', label: '商品编码' },
 		{ key: 'name', label: '商品名称' },
 		{ key: 'category_name', label: '分类' },
 		{ key: 'product_type', label: '类型' },
@@ -139,6 +140,7 @@
 {#snippet prodCell({ row, col })}
 	{#if col.key === 'product_type'}
 		<span class="tag {row.product_type === 'weight' ? 'tag-w' : 'tag-c'}">{typeName(row.product_type)}</span>
+	{:else if col.key === 'code'}{row.code || '-'}
 	{:else if col.key === 'name'}{row.name}
 	{:else if col.key === 'category_name'}{row.category_name || '-'}
 	{:else if col.key === 'unit'}{row.unit || '-'}

@@ -15,6 +15,7 @@ pub fn routes() -> Router<AppState> {
 #[derive(Debug, sqlx::FromRow, Serialize)]
 pub struct Product {
     pub id: i64,
+    pub code: String,
     pub name: String,
     pub category_id: i64,
     pub category_name: Option<String>,
@@ -28,7 +29,7 @@ pub struct Product {
     pub updated_at: Option<String>,
 }
 
-const SELECT_ALL: &str = "SELECT p.id, p.name, p.category_id, c.name AS category_name, p.product_type,
+const SELECT_ALL: &str = "SELECT p.id, p.code, p.name, p.category_id, c.name AS category_name, p.product_type,
         p.unit, p.spec, p.barcode, p.created_by, p.updated_by,
         DATE_FORMAT(p.created_at, '%Y-%m-%dT%H:%i:%s') AS created_at,
         DATE_FORMAT(p.updated_at, '%Y-%m-%dT%H:%i:%s') AS updated_at
@@ -156,9 +157,18 @@ async fn create(
 
     let spec = p.spec.as_deref().map(str::trim).unwrap_or("").to_string();
     let barcode = p.barcode.as_deref().map(str::trim).unwrap_or("").to_string();
+
+    // 商品编码：SP + 10 位序号，逐步递增
+    let (max_n,): (Option<i64>,) =
+        sqlx::query_as("SELECT MAX(CAST(SUBSTRING(code, 3) AS UNSIGNED)) FROM products WHERE code LIKE 'SP%'")
+            .fetch_one(&state.db)
+            .await?;
+    let code = format!("SP{:010}", max_n.unwrap_or(0) + 1);
+
     let id = sqlx::query(
-        "INSERT INTO products (name, category_id, product_type, unit, spec, barcode, created_by, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO products (code, name, category_id, product_type, unit, spec, barcode, created_by, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
+    .bind(&code)
     .bind(&name)
     .bind(p.category_id)
     .bind(ty)

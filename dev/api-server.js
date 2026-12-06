@@ -358,7 +358,7 @@ async function handle(req, res, url, body) {
 	}
 
 	// ---- 商品 ----
-	const PROD_SELECT = `SELECT p.id, p.name, p.category_id, c.name AS category_name, p.product_type,
+	const PROD_SELECT = `SELECT p.id, p.code, p.name, p.category_id, c.name AS category_name, p.product_type,
 		p.unit, p.spec, p.barcode, p.created_by, p.updated_by,
 		DATE_FORMAT(p.created_at, '%Y-%m-%d %H:%i:%s') AS created_at,
 		DATE_FORMAT(p.updated_at, '%Y-%m-%d %H:%i:%s') AS updated_at
@@ -406,9 +406,14 @@ async function handle(req, res, url, body) {
 				throw new ApiError(400, `单位「${unit}」是${u[0].unit_type === 'weight' ? '计重' : '计数'}单位，与商品类型不匹配`);
 			}
 		}
+		// 商品编码：SP + 10 位序号，逐步递增
+		const [mx] = await pool.query(
+			"SELECT MAX(CAST(SUBSTRING(code, 3) AS UNSIGNED)) AS n FROM products WHERE code LIKE 'SP%'"
+		);
+		const code = 'SP' + String((mx[0].n || 0) + 1).padStart(10, '0');
 		const [ins] = await pool.query(
-			'INSERT INTO products (name, category_id, product_type, unit, spec, barcode, created_by, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-			[name, cid, type, unit, String(body.spec ?? '').trim(), String(body.barcode ?? '').trim(), auth.username, auth.username]
+			'INSERT INTO products (code, name, category_id, product_type, unit, spec, barcode, created_by, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+			[code, name, cid, type, unit, String(body.spec ?? '').trim(), String(body.barcode ?? '').trim(), auth.username, auth.username]
 		);
 		const [rows] = await pool.query(PROD_SELECT + ' WHERE p.id = ?', [ins.insertId]);
 		return send(res, 200, rows[0]);

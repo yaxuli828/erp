@@ -135,6 +135,7 @@ async function main() {
 		// ---- 商品 ----
 		r = await api('POST', '/api/products', { name: '测试计重品', category_id: gen.id, product_type: 'weight', unit: 'kg' });
 		check('新增计重商品成功', r.status === 200 && r.data.product_type === 'weight', r.data);
+		check('商品编码自增起始 SP0000000001', r.data.code === 'SP0000000001', r.data);
 		const prodId = r.data.id;
 		r = await api('POST', '/api/products', { name: '测试计重品', category_id: gen.id, product_type: 'weight' });
 		check('同分类重名商品被拒', r.status === 400);
@@ -144,6 +145,7 @@ async function main() {
 		check('不存在的单位被拒', r.status === 400);
 		r = await api('POST', '/api/products', { name: '测试计数品', category_id: zi.id, product_type: 'count', unit: '个' });
 		check('新增计数商品成功', r.status === 200 && r.data.product_type === 'count');
+		check('商品编码递增 SP0000000002', r.data.code === 'SP0000000002', r.data);
 		r = await api('GET', `/api/products?category_id=${gen.id}`);
 		check('按分类过滤正确', r.status === 200 && r.data.length === 1 && r.data[0].id === prodId, r.data);
 		r = await api('GET', '/api/products?q=测试');
