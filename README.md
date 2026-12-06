@@ -93,3 +93,19 @@ npm run dev
 - 增加认证（axum-extra / tower-sessions + JWT）
 - 业务表按 ERP 模块拆分（库存、订单、采购…）
 - 前端引入组件库与状态管理（如 svelte-stores / runes 模式已就位）
+## 权限同步约定（重要）
+
+**任何新功能、新菜单上线时，必须同步注册权限点**，保证权限管理页可配置：
+
+| 新增内容 | 权限点命名 | 同步动作 |
+|---|---|---|
+| 一级菜单 / 页面 | `menu:<page>` | 迁移脚本插入 permissions；导航按 `session.can('menu:<page>')` 门控 |
+| 二级菜单 | `menu:<page>`（parent_code 指向一级） | 同上，树形展示 |
+| 页面内控件/按钮（搜索、新增、编辑、删除、列设置、分页等） | `btn:<page>:<action>` | 迁移脚本插入 permissions；前端按钮按 `session.can(...)` 显隐；后端写接口 `require_perm` 校验 |
+| 数据范围（全部/仅本人） | `data:<page>:all` / `data:<page>:own` | 迁移脚本插入；列表接口按范围过滤 |
+| 表格列可见性 | `data:<page>:col:<field>` | 迁移脚本插入；前端表格列按权限显隐 |
+
+落地位置：
+- 权限点种子：`backend/migrations/20261206000007/008*.sql`（新模块用新迁移追加 `INSERT IGNORE`）
+- 有效权限合并：任一角色"禁止"→无权；否则任一"有权"→有权；否则无权
+- 超级管理员（admin）默认全权限且不可配置
