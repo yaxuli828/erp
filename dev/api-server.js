@@ -182,12 +182,15 @@ async function handle(req, res, url, body) {
 		const auth = await getAuth(req);
 		await requirePerm(auth, 'btn:units:create');
 		const { name, unit_type, alias } = body;
-		if (!name) throw new ApiError(400, '名称必填');
+		const uname = String(name ?? '').trim();
+		if (!uname) throw new ApiError(400, '名称必填');
+		const [dup] = await pool.query('SELECT id FROM units WHERE name = ?', [uname]);
+		if (dup.length) throw new ApiError(400, `单位「${uname}」已经有了，换个名字吧`);
 		await pool.query(
 			"INSERT INTO units (name, unit_type, base_rate, source, alias, created_by, updated_by) VALUES (?, ?, ?, 'custom', ?, ?, ?)",
-			[name, unit_type || 'count', unit_type === 'weight' ? body.base_rate ?? null : null, alias || '', auth.username, auth.username]
+			[uname, unit_type || 'count', unit_type === 'weight' ? body.base_rate ?? null : null, alias || '', auth.username, auth.username]
 		);
-		const [rows] = await pool.query('SELECT * FROM units WHERE name = ?', [name]);
+		const [rows] = await pool.query('SELECT * FROM units WHERE name = ?', [uname]);
 		return send(res, 200, rows[0]);
 	}
 	if (p === '/api/units/import' && m === 'POST') {
@@ -227,7 +230,11 @@ async function handle(req, res, url, body) {
 		if (rows[0].source === 'system') throw new ApiError(400, '系统内置单位不可修改');
 		if (m === 'PUT') {
 			await requirePerm(auth, 'btn:units:update');
-			await pool.query('UPDATE units SET name = ?, alias = ?, updated_by = ? WHERE id = ?', [body.name, body.alias || '', auth.username, id]);
+			const uname = String(body.name ?? '').trim();
+			if (!uname) throw new ApiError(400, '名称必填');
+			const [dup] = await pool.query('SELECT id FROM units WHERE name = ? AND id <> ?', [uname, id]);
+			if (dup.length) throw new ApiError(400, `单位「${uname}」已经有了，换个名字吧`);
+			await pool.query('UPDATE units SET name = ?, alias = ?, updated_by = ? WHERE id = ?', [uname, body.alias || '', auth.username, id]);
 			const [u] = await pool.query('SELECT * FROM units WHERE id = ?', [id]);
 			return send(res, 200, u[0]);
 		}
