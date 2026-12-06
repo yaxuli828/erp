@@ -51,6 +51,31 @@
 		fileName = file.name;
 		try {
 			const rows = await readSheetRows(file);
+			// 表头校验：空文件、或首列表头与模板不符 → 判为格式错误，不计入可成功数
+			if (!rows.length) {
+				showToast('文件为空，请按模板填写后上传');
+				reset();
+				return;
+			}
+			const head = (rows[0] || []).map((c) => String(c).trim().toLowerCase());
+			const need = String(headers[0] || '').trim().toLowerCase();
+			// 与各页解析函数的表头识别范围保持一致（单位解析额外接受 name）
+			const aliases = need === '名称' ? ['名称', 'name'] : [need];
+			if (need && !aliases.some((a) => head.includes(a))) {
+				items = [];
+				errors = [];
+				warnings = [];
+				problems = [
+					{
+						rowNo: 1,
+						cols: (rows[0] || []).map((c) => String(c)),
+						reason: `文件表头不匹配：首列应为「${headers[0]}」，请下载模板核对`,
+					},
+				];
+				failed = [];
+				created = 0;
+				return;
+			}
 			const r = validate(rows, existing);
 			items = r.items;
 			errors = r.errors;
