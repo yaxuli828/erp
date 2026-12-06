@@ -1,6 +1,6 @@
 // 单位导入 Excel 解析：表头识别（名称/别名）+ 行校验
-export function parseUnitRows(rows) {
-	const out = { items: [], errors: [] };
+export function parseUnitRows(rows, existing = new Set()) {
+	const out = { items: [], errors: [], warnings: [] };
 	if (!rows || !rows.length) return out;
 
 	let nameIdx = 0;
@@ -15,29 +15,39 @@ export function parseUnitRows(rows) {
 		start = 1;
 	}
 
+	const seenInFile = new Map(); // name -> 首次出现行号
 	for (let i = start; i < rows.length; i++) {
 		const r = rows[i] || [];
 		const name = String(r[nameIdx] ?? '').trim();
 		const alias = String(r[aliasIdx] ?? '').trim();
 		const hasAny = r.some((c) => String(c ?? '').trim() !== '');
 		if (!name) {
-			if (hasAny) out.errors.push(`第 ${i + 1} 行：名称为空`);
+			if (hasAny) out.errors.push(`第 ${i + 1} 行：名称（必填）未填写`);
 			continue;
+		}
+		if (seenInFile.has(name)) {
+			out.errors.push(`第 ${i + 1} 行：名称「${name}」与第 ${seenInFile.get(name)} 行重复`);
+			continue;
+		}
+		seenInFile.set(name, i + 1);
+		if (existing.has(name)) {
+			out.warnings.push(`第 ${i + 1} 行：「${name}」已存在，导入时将跳过`);
 		}
 		out.items.push({ name, alias });
 	}
 	return out;
 }
 
-// 读取 Excel/CSV 文件并解析为 {items, errors}
-export async function parseUnitFile(file) {
+// 读取 Excel/CSV 文件并解析为 {items, errors, warnings}
+export async function parseUnitFile(file, existing = new Set()) {
 	const buf = await file.arrayBuffer();
 	const XLSX = await import('xlsx');
 	const wb = XLSX.read(buf, { type: 'array' });
 	const ws = wb.Sheets[wb.SheetNames[0]];
 	const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
-	return parseUnitRows(rows);
+	return parseUnitRows(rows, existing);
 }
+
 // 生成并下载导入模板（名称/别名表头 + 示例行）
 export async function downloadUnitTemplate() {
 	const XLSX = await import('xlsx');

@@ -23,6 +23,7 @@
 	let importFileName = $state('');
 	let importItems = $state([]);
 	let importErrors = $state([]);
+	let importWarnings = $state([]);
 
 	// 列定义：perm 为列级数据权限码；ops 为固定操作列
 	const COLUMNS = [
@@ -122,13 +123,16 @@
 		}
 		importFileName = file.name;
 		try {
-			const { items, errors } = await parseUnitFile(file);
+			const existing = new Set(list.map((u) => u.name));
+			const { items, errors, warnings } = await parseUnitFile(file, existing);
 			importItems = items;
 			importErrors = errors;
+			importWarnings = warnings;
 		} catch (e) {
 			showToast('文件解析失败：' + (e.message || e));
 			importItems = [];
 			importErrors = [];
+			importWarnings = [];
 		}
 	}
 
@@ -151,6 +155,7 @@
 			importFileName = '';
 			importItems = [];
 			importErrors = [];
+			importWarnings = [];
 			await load();
 		} catch (e) {
 			showToast(e.message);
@@ -265,7 +270,7 @@
 			>
 				{#if importFileName}
 					<p class="muted">已选择：{importFileName}</p>
-					<button type="button" onclick={() => { importFileName = ''; importItems = []; importErrors = []; }}>重选文件</button>
+					<button type="button" onclick={() => { importFileName = ''; importItems = []; importErrors = []; importWarnings = []; }}>重选文件</button>
 				{:else}
 					<p>拖拽 Excel 文件到此处</p>
 					<p class="muted">或点击选择文件（.xlsx / .xls / .csv，首行表头：名称、别名）</p>
@@ -282,9 +287,9 @@
 					}}>选择文件</button>
 				</div>
 			{/if}
-			{#if importItems.length || importErrors.length}
+			{#if importFileName}
 				<div class="import-preview">
-					<p class="cb-title">预览（{importItems.length} 条有效）</p>
+					<p class="cb-title">预览（{importItems.length} 条可导入）</p>
 					{#each importItems.slice(0, 5) as it (it.name)}
 						<span class="tag">{it.name}{it.alias ? ' / ' + it.alias : ''}</span>
 					{/each}
@@ -292,19 +297,17 @@
 					{#if importErrors.length}
 						<p class="error" style="margin-top: 0.5rem;">{importErrors.join('；')}</p>
 					{/if}
-				</div>
-				<div class="actions">
-					<button type="button" onclick={() => (showImport = false)}>取消</button>
-					<button type="button" class="primary" disabled={importing || !importItems.length} onclick={confirmImport}>
-						{importing ? '导入中…' : `确认导入（${importItems.length} 条）`}
-					</button>
+					{#if importWarnings.length}
+						<p class="warn" style="margin-top: 0.4rem;">{importWarnings.join('；')}</p>
+					{/if}
 				</div>
 			{/if}
-			{#if importFileName && !importItems.length && !importErrors.length}
-				<div class="actions">
-					<button type="button" onclick={() => (showImport = false)}>关闭</button>
-				</div>
-			{/if}
+			<div class="actions import-actions">
+				<button type="button" onclick={() => (showImport = false)}>关闭</button>
+				<button type="button" class="primary" disabled={importing || !importItems.length} onclick={confirmImport}>
+					{importing ? '导入中…' : `提交导入（${importItems.length} 条）`}
+				</button>
+			</div>
 		</div>
 	</div>
 {/if}
@@ -363,5 +366,7 @@
 	.dropzone p { margin: 0.2rem 0; font-size: 0.9rem; }
 	.dropzone button { margin-top: 0.5rem; padding: 0.3rem 0.8rem; border: 1px solid #ccc; border-radius: 4px; background: #fff; cursor: pointer; }
 	.import-preview { margin-top: 0.8rem; }
+	.warn { color: #d46b08; font-size: 0.85rem; }
+	.import-actions { margin-top: 1rem; }
 	.toast { position: fixed; top: 24px; left: 50%; transform: translateX(-50%); background: rgb(0 0 0 / 0.75); color: #fff; padding: 0.5rem 1.2rem; border-radius: 4px; font-size: 0.9rem; z-index: 100; }
 </style>
