@@ -1,5 +1,5 @@
 use axum::extract::{Path, State};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 
@@ -11,6 +11,7 @@ use crate::AppState;
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/", get(list).post(create))
+        .route("/import", post(import))
         .route("/{id}", axum::routing::put(update).delete(remove))
 }
 
@@ -56,6 +57,118 @@ async fn user_role_codes(state: &AppState, user_id: i64) -> AppResult<Vec<String
     .fetch_all(&state.db)
     .await?;
     Ok(rows.into_iter().map(|r| r.0).collect())
+}
+
+
+/// POST /api/users/import —— Excel 导入用户
+#[derive(Debug, Deserialize)]
+pub struct UserImportItem {
+    pub username: String,
+    #[serde(default)]
+    pub password: String,
+    #[serde(default)]
+    pub display_name: Option<String>,
+    #[serde(default)]
+    pub role: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UserImportPayload {
+    pub items: Vec<UserImportItem>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct UserFailedRow {
+    pub row: usize,
+    pub cols: Vec<String>,
+    pub reason: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct UserImportResult {
+    pub total: usize,
+    pub created: usize,
+    pub failed: Vec<UserFailedRow>,
+}
+
+async fn import(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Json(p): Json<UserImportPayload>,
+) -> AppResult<Json<UserImportResult>> {
+    crate::routes::rbac::require_perm(&auth, &state.db, "btn:permission:import").await?;
+
+    let existing: Vec<(String,)> = sqlx::query_as("SELECT username FROM users")
+        .fetch_all(&state.db)
+        .await?;
+    let mut seen: std::collections::HashSet<String> =
+        existing.into_iter().map(|r| r.0).collect();
+
+    let mut result = UserImportResult {
+        total: p.items.len(),
+        created: 0,
+        failed: vec![],
+    };
+
+    for (i, item) in p.items.iter().enumerate() {
+        let username = item.username.trim().to_string();
+        let display = item.display_name.as_deref().unwrap_or("").trim().to_string();
+        let role_code = item.role.as_deref().map(str::trim).unwrap_or("").to_string();
+        let cols = vec![username.clone(), String::new(), display.clone(), role_code.clone()];
+        if username.is_empty() {
+            result.failed.push(UserFailedRow { row: i + 1, cols, reason: "用户名（必填）未填写".into() });
+            continue;
+        }
+        if item.password.trim().len() < 6 {
+            result.failed.push(UserFailedRow { row: i + 1, cols, reason: "密码至少 6 位".into() });
+            continue;
+        }
+        if !seen.insert(username.clone()) {
+            result.failed.push(UserFailedRow { row: i + 1, cols, reason: "用户名已存在".into() });
+            continue;
+        }
+        let mut role_id: Option<i64> = None;
+        let legacy_role = "operator";
+        if !role_code.is_empty() {
+            let row: Option<(i64,)> = sqlx::query_as("SELECT id FROM roles WHERE code = ?")
+                .bind(&role_code)
+                .fetch_optional(&state.db)
+                .await?;
+            match row {
+                Some((rid,)) => {
+                    role_id = Some(rid);
+                }
+                None => {
+                    seen.remove(&username);
+                    result.failed.push(UserFailedRow { row: i + 1, cols, reason: format!("角色「{role_code}」不存在") });
+                    continue;
+                }
+            }
+        }
+        let hash = hash_password(&item.password)?;
+        let ins = sqlx::query(
+            "INSERT INTO users (username, password_hash, display_name, role, created_by, updated_by) VALUES (?, ?, ?, ?, ?, ?)",
+        )
+        .bind(&username)
+        .bind(hash)
+        .bind(&display)
+        .bind(legacy_role)
+        .bind(&auth.username)
+        .bind(&auth.username)
+        .execute(&state.db)
+        .await?;
+        let new_id = ins.last_insert_id() as i64;
+        if let Some(rid) = role_id {
+            sqlx::query("INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)")
+                .bind(new_id)
+                .bind(rid)
+                .execute(&state.db)
+                .await?;
+        }
+        result.created += 1;
+    }
+
+    Ok(Json(result))
 }
 
 async fn to_out(state: &AppState, id: i64) -> AppResult<UserOut> {

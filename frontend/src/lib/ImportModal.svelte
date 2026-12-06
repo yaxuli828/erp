@@ -1,0 +1,182 @@
+<script>
+	// 通用导入弹窗：拖拽/选择文件 → 解析校验 → 预览计数 → 提交 → 失败可下载问题数据
+	import { readSheetRows, downloadTemplate, downloadProblemFile } from '$lib/importCommon.js';
+
+	let {
+		title = '导入',
+		headers = [], // 模板表头
+		example = [], // 模板示例行
+		templateName = '导入模板.xlsx',
+		problemName = '问题数据.xlsx',
+		existing = new Set(), // 已存在键集合（页面自定义）
+		validate, // (rows, existing) => {items, errors, warnings, problems:[{rowNo, cols, reason}]}
+		submit, // (items) => Promise<{created, failed:[{row, cols, reason}]}>
+		onclose
+	} = $props();
+
+	let drag = $state(false);
+	let fileName = $state('');
+	let items = $state([]);
+	let errors = $state([]);
+	let warnings = $state([]);
+	let problems = $state([]);
+	let failed = $state([]);
+	let created = $state(0);
+	let importing = $state(false);
+	let toast = $state('');
+	let toastTimer = null;
+
+	function showToast(msg) {
+		toast = msg;
+		if (toastTimer) clearTimeout(toastTimer);
+		toastTimer = setTimeout(() => (toast = ''), 2500);
+	}
+
+	function reset() {
+		fileName = '';
+		items = [];
+		errors = [];
+		warnings = [];
+		problems = [];
+		failed = [];
+		created = 0;
+	}
+
+	async function handleFile(file) {
+		if (!file) return;
+		if (!/\.(xlsx|xls|csv)$/i.test(file.name)) {
+			showToast('仅支持 .xlsx / .xls / .csv 文件');
+			return;
+		}
+		fileName = file.name;
+		try {
+			const rows = await readSheetRows(file);
+			const r = validate(rows, existing);
+			items = r.items;
+			errors = r.errors;
+			warnings = r.warnings;
+			problems = r.problems;
+			failed = [];
+			created = 0;
+		} catch (e) {
+			showToast('文件解析失败：' + (e.message || e));
+			reset();
+		}
+	}
+
+	function onDrop(e) {
+		drag = false;
+		handleFile(e.dataTransfer?.files?.[0]);
+	}
+
+	async function confirmSubmit() {
+		if (!items.length) return;
+		importing = true;
+		try {
+			const r = await submit(items);
+			if (!r.failed.length) {
+				showToast(`导入成功：共 ${r.created} 条`);
+				onclose?.();
+			} else {
+				failed = r.failed;
+				created = r.created;
+				showToast(`导入完成：成功 ${r.created} 条，失败 ${r.failed.length} 条`);
+			}
+		} catch (e) {
+			showToast(e.message);
+		} finally {
+			importing = false;
+		}
+	}
+
+	const failRows = $derived(failed.length ? failed : problems);
+	const totalPre = $derived(items.length + errors.length);
+	const okPre = $derived(Math.max(0, items.length - warnings.length));
+	const badPre = $derived(errors.length + warnings.length);
+</script>
+
+<div class="overlay" onclick={() => onclose?.()}>
+	<div class="modal import-modal" role="dialog" aria-modal="true" onclick={(e) => e.stopPropagation()}>
+		<div class="modal-head">
+			<h2>{title}</h2>
+			<button type="button" class="modal-close" onclick={() => onclose?.()} aria-label="关闭" title="关闭">
+				<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+					<line x1="6" y1="6" x2="18" y2="18" /><line x1="18" y1="6" x2="6" y2="18" />
+				</svg>
+			</button>
+		</div>
+
+		<div
+			class="dropzone"
+			class:drag
+			onclick={() => document.querySelector('.import-modal input[type=file]')?.click()}
+			ondragover={(e) => { e.preventDefault(); drag = true; }}
+			ondragleave={() => (drag = false)}
+			ondrop={onDrop}
+		>
+			{#if fileName}
+				<p class="muted">已选择：{fileName}</p>
+				<button type="button" onclick={(e) => { e.stopPropagation(); reset(); }}>重选文件</button>
+			{:else}
+				<p>拖拽 Excel 文件到此处</p>
+				<p class="muted">支持 .xlsx / .xls / .csv，首行表头：{headers.join('、')}</p>
+				<button type="button" onclick={(e) => { e.stopPropagation(); document.querySelector('.import-modal input[type=file]')?.click(); }}>选择文件</button>
+			{/if}
+			<input type="file" accept=".xlsx,.xls,.csv" style="display:none" onchange={(e) => handleFile(e.target.files?.[0])} />
+		</div>
+
+		<div class="tpl-row">
+			<button type="button" class="tpl-btn" onclick={() => downloadTemplate(headers, example, templateName)}>下载导入模板</button>
+		</div>
+
+		{#if fileName}
+			<div class="import-preview">
+				<div class="preview-line">
+					{#if failed.length}
+						<span class="cb-title">导入结果：共 {items.length} 条，成功 {created} 条，失败 {failed.length} 条</span>
+					{:else}
+						<span class="cb-title">预览：共 {totalPre} 条，可成功 {okPre} 条，失败 {badPre} 条</span>
+					{/if}
+					{#if failRows.length}
+						<button type="button" class="tpl-btn" onclick={() => downloadProblemFile(headers, failRows, problemName)}>下载失败数据</button>
+					{/if}
+				</div>
+			</div>
+		{/if}
+
+		<div class="actions import-actions">
+			<button type="button" onclick={() => onclose?.()}>关闭</button>
+			<button type="button" class="primary" disabled={importing || !items.length} onclick={confirmSubmit}>
+				{importing ? '导入中…' : `提交导入（${items.length} 条）`}
+			</button>
+		</div>
+	</div>
+</div>
+
+{#if toast}<div class="imp-toast" role="alert">{toast}</div>{/if}
+
+<style>
+	.overlay { position: fixed; inset: 0; background: rgb(0 0 0 / 0.35); display: flex; align-items: center; justify-content: center; z-index: 50; }
+	.modal { background: #fff; border-radius: 8px; padding: 1.2rem 1.4rem; box-shadow: 0 4px 20px rgb(0 0 0 / 0.18); }
+	.import-modal { width: 640px; max-width: 94vw; max-height: 86vh; display: flex; flex-direction: column; overflow-y: auto; }
+	.modal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.9rem; }
+	.modal-head h2 { font-size: 1rem; margin: 0; }
+	.modal-close { background: none; border: none; padding: 2px; cursor: pointer; color: #999; display: flex; }
+	.modal-close:hover { color: #333; }
+	.dropzone { border: 2px dashed #d9d9d9; border-radius: 8px; padding: 1.4rem 1rem; text-align: center; cursor: pointer; }
+	.dropzone.drag { border-color: #1677ff; background: #f0f7ff; }
+	.dropzone p { margin: 0.2rem 0; font-size: 0.9rem; }
+	.dropzone button { margin-top: 0.5rem; padding: 0.3rem 0.8rem; border: 1px solid #ccc; border-radius: 4px; background: #fff; cursor: pointer; }
+	.tpl-row { margin-top: 0.6rem; text-align: center; }
+	.tpl-btn { padding: 0.3rem 0.8rem; border: 1px solid #1677ff; border-radius: 4px; background: #fff; color: #1677ff; cursor: pointer; }
+	.tpl-btn:hover { background: #f0f7ff; }
+	.import-preview { margin-top: 0.8rem; }
+	.preview-line { display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; }
+	.cb-title { font-size: 0.85rem; color: #333; font-weight: 600; }
+	.muted { color: #999; font-size: 0.85rem; }
+	.import-actions { display: flex; gap: 0.5rem; justify-content: flex-end; margin-top: 1rem; }
+	.import-actions button { padding: 0.4rem 0.9rem; border: 1px solid #ccc; border-radius: 4px; background: #f5f5f5; cursor: pointer; }
+	.import-actions button.primary { background: #1677ff; border-color: #1677ff; color: #fff; }
+	.import-actions button:disabled { opacity: 0.6; cursor: default; }
+	.imp-toast { position: fixed; top: 24px; left: 50%; transform: translateX(-50%); background: rgb(0 0 0 / 0.75); color: #fff; padding: 0.5rem 1.2rem; border-radius: 4px; font-size: 0.9rem; z-index: 100; }
+</style>

@@ -3,6 +3,7 @@
 	import { api } from '$lib/api';
 	import { session } from '$lib/session.svelte.js';
 	import DataTable from '$lib/DataTable.svelte';
+	import ImportModal from '$lib/ImportModal.svelte';
 
 	let cats = $state([]);
 	let error = $state('');
@@ -12,6 +13,7 @@
 	let expanded = $state({});
 	let query = $state('');
 	let applied = $state('');
+	let showImport = $state(false);
 
 	const hasKids = (c) => byParent(c.id).length > 0;
 
@@ -46,6 +48,59 @@
 			else if (e.status === 403) await goto('/');
 			else error = e.message;
 		}
+	}
+
+	function validateCategories(rows, existing) {
+		const out = { items: [], errors: [], warnings: [], problems: [] };
+		if (!rows || !rows.length) return out;
+		const head = (rows[0] || []).map((c) => String(c).trim());
+		let nameIdx = head.findIndex((h) => h === '名称');
+		let parentIdx = head.findIndex((h) => h === '上级分类');
+		let start = 0;
+		if (nameIdx < 0) nameIdx = 0;
+		else start = 1;
+		if (parentIdx < 0) parentIdx = 1;
+
+		const seen = new Set();
+		for (let i = start; i < rows.length; i++) {
+			const r = rows[i] || [];
+			const name = String(r[nameIdx] ?? '').trim();
+			const parent = String(r[parentIdx] ?? '').trim();
+			const cols = [name, parent];
+			const hasAny = r.some((c) => String(c ?? '').trim() !== '');
+			if (!name) {
+				if (hasAny) {
+					const msg = `第 ${i + 1} 行：名称（必填）未填写`;
+					out.errors.push(msg);
+					out.problems.push({ rowNo: i + 1, cols, reason: msg });
+				}
+				continue;
+			}
+			const key = name + '|' + parent;
+			if (seen.has(key)) {
+				const msg = `第 ${i + 1} 行：「${name}」在文件内重复`;
+				out.errors.push(msg);
+				out.problems.push({ rowNo: i + 1, cols, reason: msg });
+				continue;
+			}
+			seen.add(key);
+			if (existing.has(key)) {
+				const msg = `第 ${i + 1} 行：「${name}」已存在，导入时将跳过`;
+				out.warnings.push(msg);
+				out.problems.push({ rowNo: i + 1, cols, reason: msg });
+			}
+			out.items.push({ name, parent });
+		}
+		return out;
+	}
+
+	async function submitCategories(items) {
+		const r = await api('/api/categories/import', {
+			method: 'POST',
+			body: JSON.stringify({ items })
+		});
+		await load();
+		return r;
 	}
 
 	function startCreateRoot() {
@@ -203,9 +258,14 @@
 	{:else}
 		<span></span>
 	{/if}
-	{#if session.can('btn:categories:create')}
-		<button class="primary" onclick={startCreateRoot}>新增一级分类</button>
-	{/if}
+	<div class="btn-group">
+		{#if session.can('btn:categories:import')}
+			<button onclick={() => (showImport = true)}>分类导入</button>
+		{/if}
+		{#if session.can('btn:categories:create')}
+			<button class="primary" onclick={startCreateRoot}>新增一级分类</button>
+		{/if}
+	</div>
 </div>
 
 <div class="split">
@@ -233,6 +293,23 @@
 		/>
 	</div>
 </div>
+
+{#if showImport}
+	<ImportModal
+		title="分类导入"
+		headers={['名称', '上级分类']}
+		example={[
+			['休闲食品', ''],
+			['饮料', '休闲食品']
+		]}
+		templateName="分类导入模板.xlsx"
+		problemName="问题数据-分类导入.xlsx"
+		existing={new Set(cats.map((c) => c.name + '|' + (c.parent_name || '')))}
+		validate={validateCategories}
+		submit={submitCategories}
+		onclose={() => (showImport = false)}
+	/>
+{/if}
 
 {#if showCat}
 	<div class="overlay" onclick={() => (showCat = false)}>
@@ -268,6 +345,7 @@
 <style>
 	h1 { font-size: 1.4rem; }
 	.toolbar { display: flex; gap: 0.8rem; align-items: center; justify-content: space-between; margin-bottom: 1rem; }
+	.btn-group { display: flex; gap: 0.5rem; }
 	.search { position: relative; display: flex; align-items: center; }
 	.search input { width: 260px; padding: 0.45rem 2.2rem 0.45rem 0.7rem; border: 1px solid #ccc; border-radius: 4px; }
 	.search input:focus { outline: none; border-color: #1677ff; }

@@ -3,11 +3,13 @@
 	import { api } from '$lib/api';
 	import { session } from '$lib/session.svelte.js';
 	import DataTable from '$lib/DataTable.svelte';
+	import ImportModal from '$lib/ImportModal.svelte';
 
 	let users = $state([]);
 	let roles = $state([]);
 	let query = $state('');
 	let applied = $state('');
+	let showImport = $state(false);
 	let error = $state('');
 	let toast = $state('');
 	let toastTimer = null;
@@ -50,6 +52,71 @@
 	function doSearch() {
 		applied = query;
 		page = 1;
+	}
+
+	function validateUsers(rows, existing) {
+		const out = { items: [], errors: [], warnings: [], problems: [] };
+		if (!rows || !rows.length) return out;
+		const head = (rows[0] || []).map((c) => String(c).trim());
+		let uIdx = head.findIndex((h) => h === '用户名');
+		let pIdx = head.findIndex((h) => h === '密码');
+		let dIdx = head.findIndex((h) => h === '显示名');
+		let rIdx = head.findIndex((h) => h === '角色');
+		let start = 0;
+		if (uIdx < 0) uIdx = 0;
+		else start = 1;
+		if (pIdx < 0) pIdx = 1;
+		if (dIdx < 0) dIdx = 2;
+		if (rIdx < 0) rIdx = 3;
+
+		const seen = new Set();
+		for (let i = start; i < rows.length; i++) {
+			const r = rows[i] || [];
+			const username = String(r[uIdx] ?? '').trim();
+			const password = String(r[pIdx] ?? '').trim();
+			const display = String(r[dIdx] ?? '').trim();
+			const role = String(r[rIdx] ?? '').trim();
+			const cols = [username, password ? '******' : '', display, role];
+			const hasAny = r.some((c) => String(c ?? '').trim() !== '');
+			if (!username) {
+				if (hasAny) {
+					const msg = `第 ${i + 1} 行：用户名（必填）未填写`;
+					out.errors.push(msg);
+					out.problems.push({ rowNo: i + 1, cols, reason: msg });
+				}
+				continue;
+			}
+			if (password.length < 6) {
+				const msg = `第 ${i + 1} 行：密码至少 6 位`;
+				out.errors.push(msg);
+				out.problems.push({ rowNo: i + 1, cols, reason: msg });
+				continue;
+			}
+			if (seen.has(username)) {
+				const msg = `第 ${i + 1} 行：用户名「${username}」在文件内重复`;
+				out.errors.push(msg);
+				out.problems.push({ rowNo: i + 1, cols, reason: msg });
+				continue;
+			}
+			seen.add(username);
+			if (existing.has(username)) {
+				const msg = `第 ${i + 1} 行：用户名「${username}」已存在`;
+				out.errors.push(msg);
+				out.problems.push({ rowNo: i + 1, cols, reason: msg });
+				continue;
+			}
+			out.items.push({ username, password, display_name: display, role });
+		}
+		return out;
+	}
+
+	async function submitUsers(items) {
+		const r = await api('/api/users/import', {
+			method: 'POST',
+			body: JSON.stringify({ items })
+		});
+		await load();
+		return r;
 	}
 
 	function startCreateUser() {
@@ -160,9 +227,14 @@
 			</svg>
 		</button>
 	</div>
-	{#if session.can('btn:permission:create')}
-		<button class="primary" onclick={startCreateUser}>新增用户</button>
-	{/if}
+	<div class="btn-group">
+		{#if session.can('btn:permission:import')}
+			<button onclick={() => (showImport = true)}>用户导入</button>
+		{/if}
+		{#if session.can('btn:permission:create')}
+			<button class="primary" onclick={startCreateUser}>新增用户</button>
+		{/if}
+	</div>
 </div>
 
 <DataTable
@@ -186,6 +258,20 @@
 	<span>第 {page} / {totalPages} 页</span>
 	<button disabled={page >= totalPages} onclick={() => page++}>下一页</button>
 </div>
+
+{#if showImport}
+	<ImportModal
+		title="用户导入"
+		headers={['用户名', '密码', '显示名', '角色']}
+		example={[['zhangsan', '123456', '张三', '']]}
+		templateName="用户导入模板.xlsx"
+		problemName="问题数据-用户导入.xlsx"
+		existing={new Set(users.map((u) => u.username))}
+		validate={validateUsers}
+		submit={submitUsers}
+		onclose={() => (showImport = false)}
+	/>
+{/if}
 
 {#if showUser}
 	<div class="overlay" onclick={() => (showUser = false)}>
@@ -223,6 +309,7 @@
 <style>
 	h1 { font-size: 1.4rem; }
 	.toolbar { display: flex; gap: 0.8rem; align-items: center; justify-content: space-between; margin-bottom: 1rem; }
+	.btn-group { display: flex; gap: 0.5rem; }
 	.search { position: relative; display: flex; align-items: center; }
 	.search input { width: 260px; padding: 0.45rem 2.2rem 0.45rem 0.7rem; border: 1px solid #ccc; border-radius: 4px; }
 	.search input:focus { outline: none; border-color: #1677ff; }

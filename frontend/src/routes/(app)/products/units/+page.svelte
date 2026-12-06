@@ -3,7 +3,8 @@
 	import { api } from '$lib/api';
 	import { session } from '$lib/session.svelte.js';
 	import DataTable from '$lib/DataTable.svelte';
-	import { parseUnitFile, downloadUnitTemplate, downloadProblemFile } from '$lib/unitsImport.js';
+	import { parseUnitRows } from '$lib/unitsImport.js';
+	import ImportModal from '$lib/ImportModal.svelte';
 
 	let list = $state([]);
 	let query = $state('');
@@ -18,15 +19,6 @@
 
 	// ---- 单位导入 ----
 	let showImport = $state(false);
-	let importing = $state(false);
-	let importDrag = $state(false);
-	let importFileName = $state('');
-	let importItems = $state([]);
-	let importErrors = $state([]);
-	let importWarnings = $state([]);
-	let importProblems = $state([]);
-	let importFailed = $state([]);
-	let importResult = $state(null);
 
 	// 列定义：perm 为列级数据权限码；ops 为固定操作列
 	const COLUMNS = [
@@ -117,76 +109,18 @@
 		}
 	}
 
-	async function handleImportFile(file) {
-		if (!file) return;
-		const ok = /\.(xlsx|xls|csv)$/i.test(file.name);
-		if (!ok) {
-			showToast('仅支持 .xlsx / .xls / .csv 文件');
-			return;
-		}
-		importFileName = file.name;
-		try {
-			const existing = new Set(list.map((u) => u.name));
-			const { items, errors, warnings, problems } = await parseUnitFile(file, existing);
-			importItems = items;
-			importErrors = errors;
-			importWarnings = warnings;
-			importProblems = problems;
-			// 重新上传后清除上一轮提交结果，预览行展示最新解析数据
-			importFailed = [];
-			importResult = null;
-		} catch (e) {
-			showToast('文件解析失败：' + (e.message || e));
-			importItems = [];
-			importErrors = [];
-			importWarnings = [];
-			importProblems = [];
-			importFailed = [];
-			importResult = null;
-		}
+	function validateUnits(rows, existing) {
+		const r = parseUnitRows(rows, existing);
+		return { items: r.items, errors: r.errors, warnings: r.warnings, problems: r.problems };
 	}
 
-	const failRows = $derived(importFailed.length ? importFailed : importProblems);
-
-	function resetImportFile() {
-		importFileName = '';
-		importItems = [];
-		importErrors = [];
-		importWarnings = [];
-		importProblems = [];
-		importFailed = [];
-		importResult = null;
-	}
-
-	function onDrop(e) {
-		importDrag = false;
-		const file = e.dataTransfer?.files?.[0];
-		handleImportFile(file);
-	}
-
-	async function confirmImport() {
-		if (!importItems.length) return;
-		importing = true;
-		try {
-			const r = await api('/api/units/import', {
-				method: 'POST',
-				body: JSON.stringify({ items: importItems })
-			});
-			if (!r.failed.length) {
-				showToast(`导入成功：共 ${r.created} 条`);
-				showImport = false;
-				resetImportFile();
-			} else {
-				importFailed = r.failed;
-				importResult = { created: r.created };
-				showToast(`导入完成：成功 ${r.created} 条，失败 ${r.failed.length} 条`);
-			}
-			await load();
-		} catch (e) {
-			showToast(e.message);
-		} finally {
-			importing = false;
-		}
+	async function submitUnits(items) {
+		const r = await api('/api/units/import', {
+			method: 'POST',
+			body: JSON.stringify({ items })
+		});
+		await load();
+		return r;
 	}
 
 	load();
@@ -239,7 +173,7 @@
 	{/if}
 	<div class="btn-group">
 		{#if session.can('btn:units:import')}
-			<button onclick={() => { resetImportFile(); showImport = true; }}>单位导入</button>
+			<button onclick={() => (showImport = true)}>单位导入</button>
 		{/if}
 		{#if session.can('btn:units:create')}
 			<button class="primary" onclick={startCreate}>新增单位</button>
@@ -276,64 +210,20 @@
 {/if}
 
 {#if showImport}
-	<div class="overlay" onclick={() => (showImport = false)}>
-		<div class="modal import-modal" role="dialog" aria-modal="true" onclick={(e) => e.stopPropagation()}>
-			<div class="modal-head">
-				<h2>单位导入</h2>
-				<button type="button" class="modal-close" onclick={() => (showImport = false)} aria-label="关闭" title="关闭">
-					<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-						<line x1="6" y1="6" x2="18" y2="18" /><line x1="18" y1="6" x2="6" y2="18" />
-					</svg>
-				</button>
-			</div>
-
-			<div
-				class="dropzone"
-				class:drag={importDrag}
-				onclick={() => document.querySelector('.dropzone input[type=file]')?.click()}
-				ondragover={(e) => { e.preventDefault(); importDrag = true; }}
-				ondragleave={() => (importDrag = false)}
-				ondrop={onDrop}
-			>
-				{#if importFileName}
-					<p class="muted">已选择：{importFileName}</p>
-					<button type="button" onclick={(e) => { e.stopPropagation(); resetImportFile(); }}>重选文件</button>
-				{:else}
-					<p>拖拽 Excel 文件到此处</p>
-					<p class="muted">支持 .xlsx / .xls / .csv，首行表头：名称、别名</p>
-					<button type="button" onclick={(e) => { e.stopPropagation(); document.querySelector('.dropzone input[type=file]')?.click(); }}>选择文件</button>
-				{/if}
-				<input type="file" accept=".xlsx,.xls,.csv" style="display:none"
-					onchange={(e) => handleImportFile(e.target.files?.[0])} />
-			</div>
-
-			<div class="tpl-row">
-				<button type="button" class="tpl-btn" onclick={downloadUnitTemplate}>下载导入模板</button>
-			</div>
-
-			{#if importFileName}
-				<div class="import-preview">
-					<div class="preview-line">
-						{#if importFailed.length}
-							<span class="cb-title">导入结果：共 {importItems.length} 条，成功 {importResult?.created ?? 0} 条，失败 {importFailed.length} 条</span>
-						{:else}
-							<span class="cb-title">预览：共 {importItems.length + importErrors.length} 条，可成功 {Math.max(0, importItems.length - importWarnings.length)} 条，失败 {importErrors.length + importWarnings.length} 条</span>
-						{/if}
-						{#if failRows.length}
-							<button type="button" class="tpl-btn" onclick={() => downloadProblemFile(failRows)}>下载失败数据</button>
-						{/if}
-					</div>
-				</div>
-			{/if}
-
-			<div class="actions import-actions">
-				<button type="button" onclick={() => (showImport = false)}>关闭</button>
-				<button type="button" class="primary" disabled={importing || !importItems.length} onclick={confirmImport}>
-					{importing ? '导入中…' : `提交导入（${importItems.length} 条）`}
-				</button>
-			</div>
-		</div>
-	</div>
+	<ImportModal
+		title="单位导入"
+		headers={['名称', '别名']}
+		example={[
+			['米', 'm'],
+			['公斤', 'kg']
+		]}
+		templateName="单位导入模板.xlsx"
+		problemName="问题数据-单位导入.xlsx"
+		existing={new Set(list.map((u) => u.name))}
+		validate={validateUnits}
+		submit={submitUnits}
+		onclose={() => (showImport = false)}
+	/>
 {/if}
 
 {#if showForm}

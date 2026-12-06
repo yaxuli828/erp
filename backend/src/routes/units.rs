@@ -191,8 +191,7 @@ pub struct ImportPayload {
 #[derive(Debug, Serialize)]
 pub struct FailedRow {
     pub row: usize,
-    pub name: String,
-    pub alias: String,
+    pub cols: Vec<String>,
     pub reason: String,
 }
 
@@ -225,8 +224,7 @@ async fn import(
         if name.is_empty() {
             result.failed.push(FailedRow {
                 row: i + 1,
-                name,
-                alias,
+                cols: vec![name, alias],
                 reason: "名称（必填）未填写".into(),
             });
             continue;
@@ -234,8 +232,7 @@ async fn import(
         if !seen.insert(name.clone()) {
             result.failed.push(FailedRow {
                 row: i + 1,
-                name,
-                alias,
+                cols: vec![name, alias],
                 reason: "单位已存在".into(),
             });
             continue;

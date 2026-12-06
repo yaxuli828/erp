@@ -1,5 +1,5 @@
 use axum::extract::{Path, State};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 
@@ -11,6 +11,7 @@ use crate::AppState;
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/", get(list).post(create))
+        .route("/import", post(import))
         .route("/{id}", axum::routing::put(update).delete(remove))
 }
 
@@ -161,6 +162,117 @@ async fn remove(
         return Err(AppError::NotFound("分类不存在".into()));
     }
     Ok(axum::http::StatusCode::NO_CONTENT)
+}
+
+
+/// POST /api/categories/import —— Excel 导入分类
+#[derive(Debug, Deserialize)]
+pub struct CatImportItem {
+    pub name: String,
+    #[serde(default)]
+    pub parent: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CatImportPayload {
+    pub items: Vec<CatImportItem>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CatFailedRow {
+    pub row: usize,
+    pub cols: Vec<String>,
+    pub reason: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CatImportResult {
+    pub total: usize,
+    pub created: usize,
+    pub failed: Vec<CatFailedRow>,
+}
+
+async fn import(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Json(p): Json<CatImportPayload>,
+) -> AppResult<Json<CatImportResult>> {
+    crate::routes::rbac::require_perm(&auth, &state.db, "btn:categories:import").await?;
+
+    // 现有分类：name -> (id, level)；同名多条视为不唯一
+    let rows: Vec<(i64, String, i32, Option<i64>)> =
+        sqlx::query_as("SELECT id, name, level, parent_id FROM categories")
+            .fetch_all(&state.db)
+            .await?;
+    let mut by_name: std::collections::HashMap<String, Vec<(i64, i32, Option<i64>)>> =
+        std::collections::HashMap::new();
+    for (id, name, level, pid) in &rows {
+        by_name.entry(name.clone()).or_default().push((*id, *level, *pid));
+    }
+
+    let mut seen: std::collections::HashSet<(String, Option<i64>)> = Default::default();
+    let mut result = CatImportResult {
+        total: p.items.len(),
+        created: 0,
+        failed: vec![],
+    };
+
+    for (i, item) in p.items.iter().enumerate() {
+        let name = item.name.trim().to_string();
+        let parent = item.parent.as_deref().map(str::trim).unwrap_or("").to_string();
+        let cols = vec![name.clone(), parent.clone()];
+        if name.is_empty() {
+            result.failed.push(CatFailedRow { row: i + 1, cols, reason: "名称（必填）未填写".into() });
+            continue;
+        }
+        // 解析上级
+        let (parent_id, level) = if parent.is_empty() {
+            (None, 1)
+        } else {
+            match by_name.get(&parent) {
+                None => {
+                    result.failed.push(CatFailedRow { row: i + 1, cols, reason: format!("上级分类「{parent}」不存在") });
+                    continue;
+                }
+                Some(v) if v.len() > 1 => {
+                    result.failed.push(CatFailedRow { row: i + 1, cols, reason: format!("上级分类「{parent}」名称不唯一") });
+                    continue;
+                }
+                Some(v) => {
+                    let (_, pl, _) = v[0];
+                    if pl >= 3 {
+                        result.failed.push(CatFailedRow { row: i + 1, cols, reason: "最多支持三级分类".into() });
+                        continue;
+                    }
+                    (Some(v[0].0), pl + 1)
+                }
+            }
+        };
+        let key = (name.clone(), parent_id);
+        if !seen.insert(key.clone()) {
+            result.failed.push(CatFailedRow { row: i + 1, cols, reason: "文件内同级名称重复".into() });
+            continue;
+        }
+        let dup = rows.iter().any(|(_id, n, _, pid)| n == &name && *pid == parent_id);
+        if dup {
+            result.failed.push(CatFailedRow { row: i + 1, cols, reason: "同级下已存在同名分类".into() });
+            continue;
+        }
+        let ins = sqlx::query("INSERT INTO categories (name, level, parent_id, created_by, updated_by) VALUES (?, ?, ?, ?, ?)")
+            .bind(&name)
+            .bind(level)
+            .bind(parent_id)
+            .bind(&auth.username)
+            .bind(&auth.username)
+            .execute(&state.db)
+            .await?;
+        // 新分类加入名称索引，供后续行作为上级引用
+        let new_id = ins.last_insert_id() as i64;
+        by_name.entry(name.clone()).or_default().push((new_id, level, parent_id));
+        result.created += 1;
+    }
+
+    Ok(Json(result))
 }
 
 async fn get_one(state: &AppState, id: i64) -> AppResult<Json<Category>> {
