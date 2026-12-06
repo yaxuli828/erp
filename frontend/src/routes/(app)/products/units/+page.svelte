@@ -307,6 +307,7 @@
 	.col-row button { padding: 0.15rem 0.5rem; border: 1px solid #d9d9d9; border-radius: 4px; background: #fff; cursor: pointer; }
 	.col-row button:disabled { color: #ccc; cursor: default; }
 	.table-card { background: #fff; border-radius: 8px; box-shadow: 0 1px 4px rgb(0 0 0 / 0.06); overflow-x: auto; }
+	table { border-collapse: separate; border-spacing: 0; width: 100%; }
 	th { background: #f5f7fa; color: #666; font-size: 0.85rem; font-weight: 600; text-align: left; padding: 0.65rem 0.9rem; white-space: nowrap; }
 	.gear-th { width: 44px; }
 	.gear-btn { background: none; border: none; padding: 2px; cursor: pointer; color: #999; display: flex; margin-left: auto; }
