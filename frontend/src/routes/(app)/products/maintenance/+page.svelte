@@ -24,14 +24,14 @@
 	// 弹窗：新增计重 / 计数商品
 	let showAdd = $state(false);
 	let addType = $state('count');
-	let addForm = $state({ name: '', category_id: 0, unit: '', spec: '', barcode: '' });
+	let addForm = $state({ name: '', category_id: 0, unit: '', spec: '', barcode: '', extras: [] });
 	let units = $state([]);
 	let unitsOk = $state(false);
 
 	// 弹窗：编辑商品
 	let showEdit = $state(false);
 	let editProd = $state(null);
-	let editForm = $state({ name: '', category_id: 0, unit: '', spec: '', barcode: '' });
+	let editForm = $state({ name: '', category_id: 0, unit: '', spec: '', barcode: '', extras: [] });
 	let editSaving = $state(false);
 
 	const catItems = $derived(
@@ -100,7 +100,7 @@
 
 	function startAdd(type) {
 		addType = type;
-		addForm = { name: '', category_id: selectedId, unit: '', spec: '', barcode: '' };
+		addForm = { name: '', category_id: selectedId, unit: '', spec: '', barcode: '', extras: [] };
 		showAdd = true;
 		// 单位下拉需要单位数据；无 menu:units 权限时降级为手输
 		loadUnits();
@@ -112,12 +112,14 @@
 		loadUnits();
 		try {
 			editProd = await api(`/api/products/${row.id}`);
+			const bcs = editProd.barcodes || [];
 			editForm = {
 				name: editProd.name,
 				category_id: editProd.category_id,
 				unit: editProd.unit || '',
 				spec: editProd.spec || '',
-				barcode: editProd.barcode || ''
+				barcode: bcs[0] || '',
+				extras: bcs.slice(1)
 			};
 		} catch (e) {
 			showToast(e.message);
@@ -138,7 +140,14 @@
 		try {
 			await api(`/api/products/${editProd.id}`, {
 				method: 'PUT',
-				body: JSON.stringify(editForm)
+				body: JSON.stringify({
+					name: editForm.name,
+					category_id: editForm.category_id,
+					unit: editForm.unit,
+					spec: editForm.spec,
+					barcode: editForm.barcode,
+					barcodes: editForm.extras.filter((s) => s.trim())
+				})
 			});
 			showToast('商品已保存');
 			showEdit = false;
@@ -163,7 +172,15 @@
 		try {
 			await api('/api/products', {
 				method: 'POST',
-				body: JSON.stringify({ ...addForm, product_type: addType })
+				body: JSON.stringify({
+					name: addForm.name,
+					category_id: addForm.category_id,
+					unit: addForm.unit,
+					spec: addForm.spec,
+					barcode: addForm.barcode,
+					barcodes: addForm.extras.filter((s) => s.trim()),
+					product_type: addType
+				})
 			});
 			showToast(addType === 'weight' ? '计重商品已创建' : '计数商品已创建');
 			showAdd = false;
@@ -209,7 +226,9 @@
 	{:else if col.key === 'category_name'}{row.category_name || '-'}
 	{:else if col.key === 'unit'}{row.unit || '-'}
 	{:else if col.key === 'spec'}{row.spec || '-'}
-	{:else if col.key === 'barcode'}{row.barcode || '-'}
+	{:else if col.key === 'barcode'}
+		{row.barcode || '-'}
+		{#if row.extra_count > 0}<span class="bc-more" title="另有 {row.extra_count} 条附加条码">+{row.extra_count}</span>{/if}
 	{:else if col.key === 'created_by'}{row.created_by || '-'}
 	{:else if col.key === 'created_at'}{row.created_at || '-'}
 	{:else if col.key === 'updated_by'}{row.updated_by || '-'}
@@ -344,7 +363,17 @@
 						{/if}
 					</label>
 					<label>规格<input bind:value={editForm.spec} /></label>
-					<label>条码<input bind:value={editForm.barcode} /></label>
+					<label>主条码<input bind:value={editForm.barcode} placeholder="可留空" /></label>
+					<div class="bc-group">
+						<span class="bc-title">附加条码</span>
+						{#each editForm.extras as _bc, i (i)}
+							<div class="bc-row">
+								<input bind:value={editForm.extras[i]} placeholder={`附加条码 ${i + 1}`} />
+								<button type="button" onclick={() => editForm.extras.splice(i, 1)}>删</button>
+							</div>
+						{/each}
+						<button type="button" class="bc-add" onclick={() => editForm.extras.push('')}>+ 添加附加条码</button>
+					</div>
 					<div class="actions">
 						<button type="button" onclick={() => (showEdit = false)}>取消</button>
 						<button type="submit" class="primary" disabled={editSaving}>{editSaving ? '保存中…' : '保存'}</button>
@@ -373,7 +402,17 @@
 					{/if}
 				</label>
 				<label>规格<input bind:value={addForm.spec} /></label>
-				<label>条码<input bind:value={addForm.barcode} /></label>
+				<label>主条码<input bind:value={addForm.barcode} placeholder="可留空" /></label>
+				<div class="bc-group">
+					<span class="bc-title">附加条码</span>
+					{#each addForm.extras as _bc, i (i)}
+						<div class="bc-row">
+							<input bind:value={addForm.extras[i]} placeholder={`附加条码 ${i + 1}`} />
+							<button type="button" onclick={() => addForm.extras.splice(i, 1)}>删</button>
+						</div>
+					{/each}
+					<button type="button" class="bc-add" onclick={() => addForm.extras.push('')}>+ 添加附加条码</button>
+				</div>
 				<div class="actions">
 					<button type="button" onclick={() => (showAdd = false)}>取消</button>
 					<button type="submit" class="primary" disabled={saving}>{saving ? '保存中…' : '保存'}</button>
@@ -433,6 +472,14 @@
 	.modal input, .modal select { padding: 0.45rem; border: 1px solid #ccc; border-radius: 4px; }
 	.modal input:focus, .modal select:focus { outline: none; border-color: #1677ff; }
 	.modal .actions { display: flex; gap: 0.5rem; justify-content: flex-end; margin-top: 0.8rem; }
+	.bc-group { border: 1px dashed #d9d9d9; border-radius: 4px; padding: 0.5rem; margin-bottom: 0.6rem; display: flex; flex-direction: column; gap: 0.4rem; }
+	.bc-title { font-size: 0.85rem; color: #666; }
+	.bc-row { display: flex; gap: 0.4rem; align-items: center; }
+	.bc-row input { flex: 1; padding: 0.45rem; border: 1px solid #ccc; border-radius: 4px; }
+	.bc-row input:focus { outline: none; border-color: #1677ff; }
+	.bc-row button { padding: 0.2rem 0.5rem; font-size: 0.75rem; }
+	.bc-add { align-self: flex-start; padding: 0.2rem 0.6rem; font-size: 0.8rem; color: #1677ff; border-color: #91caff; background: #fff; }
+	.bc-more { color: #999; font-size: 0.78rem; margin-left: 0.25rem; }
 	.toast { position: fixed; top: 24px; left: 50%; transform: translateX(-50%); background: rgb(0 0 0 / 0.75); color: #fff; padding: 0.5rem 1.2rem; border-radius: 4px; font-size: 0.9rem; z-index: 100; }
 	.modal .toast { position: absolute; top: 10px; }
 </style>

@@ -160,6 +160,24 @@ async function main() {
 		check('编辑单位不匹配被拒', r.status === 400);
 		r = await api('GET', `/api/products/${prodId}`);
 		check('按 id 读取商品', r.status === 200 && r.data.code === 'SP0000000001');
+		r = await api('POST', '/api/products', {
+			name: '多条码商品',
+			category_id: zi.id,
+			product_type: 'count',
+			unit: '个',
+			barcode: 'BC001',
+			barcodes: ['BC002', 'BC003']
+		});
+		check('一品多条码创建成功', r.status === 200 && r.data.barcode === 'BC001' && r.data.extra_count === 2, r.data);
+		r = await api('POST', '/api/products', { name: '条码撞车', category_id: gen.id, product_type: 'count', barcode: 'BC001' });
+		check('条码全局唯一被拒', r.status === 400);
+		r = await api('GET', '/api/products?q=BC003');
+		check('附加条码可搜到', r.status === 200 && r.data.length === 1 && r.data[0].name === '多条码商品', r.data);
+		const multiId = r.data[0].id;
+		r = await api('GET', `/api/products/${multiId}`);
+		check('按 id 回读全部条码', r.status === 200 && r.data.barcodes.join(',') === 'BC001,BC002,BC003', r.data);
+		r = await api('PUT', `/api/products/${multiId}`, { name: '多条码商品改', category_id: zi.id, barcode: '', barcodes: ['BC009'] });
+		check('编辑后条码整体替换', r.status === 200 && r.data.barcode === 'BC009' && r.data.extra_count === 0, r.data);
 
 		// ---- 用户 ----
 		r = await api('POST', '/api/users', { username: 'u1', password: '123456', display_name: '用户一', role_ids: [1] });

@@ -22,7 +22,8 @@ pub struct Product {
     pub product_type: String,
     pub unit: String,
     pub spec: String,
-    pub barcode: String,
+    pub barcode: Option<String>,
+    pub extra_count: i64,
     pub created_by: String,
     pub updated_by: String,
     pub created_at: Option<String>,
@@ -30,7 +31,10 @@ pub struct Product {
 }
 
 const SELECT_ALL: &str = "SELECT p.id, p.code, p.name, p.category_id, c.name AS category_name, p.product_type,
-        p.unit, p.spec, p.barcode, p.created_by, p.updated_by,
+        p.unit, p.spec,
+        (SELECT pb.barcode FROM product_barcodes pb WHERE pb.product_id = p.id AND pb.is_primary = 1 LIMIT 1) AS barcode,
+        (SELECT COUNT(*) FROM product_barcodes pb WHERE pb.product_id = p.id AND pb.is_primary = 0) AS extra_count,
+        p.created_by, p.updated_by,
         DATE_FORMAT(p.created_at, '%Y-%m-%dT%H:%i:%s') AS created_at,
         DATE_FORMAT(p.updated_at, '%Y-%m-%dT%H:%i:%s') AS updated_at
     FROM products p LEFT JOIN categories c ON c.id = p.category_id";
@@ -55,6 +59,65 @@ pub struct ProductInput {
     pub spec: Option<String>,
     #[serde(default)]
     pub barcode: Option<String>,
+    /// 附加条码列表
+    #[serde(default)]
+    pub barcodes: Option<Vec<String>>,
+}
+
+/// 条码录入归一化：去空、去重；无主条码时第一条升为主条码
+fn normalize_barcodes(
+    primary: Option<String>,
+    extras: Option<Vec<String>>,
+) -> AppResult<Vec<(String, i64)>> {
+    let mut out: Vec<(String, i64)> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut push = |raw: Option<&String>, is_primary: i64| -> AppResult<()> {
+        let b = raw.map(|s| s.trim()).filter(|s| !s.is_empty()).map(str::to_string);
+        if let Some(b) = b {
+            if !seen.insert(b.clone()) {
+                return Err(AppError::BadRequest(format!("条码「{b}」重复")));
+            }
+            out.push((b, is_primary));
+        }
+        Ok(())
+    };
+    push(primary.as_ref(), 1)?;
+    if let Some(list) = extras.as_ref() {
+        for e in list {
+            push(Some(e), 0)?;
+        }
+    }
+    if !out.is_empty() && !out.iter().any(|(_, ip)| *ip == 1) {
+        out[0].1 = 1;
+    }
+    Ok(out)
+}
+
+async fn check_barcodes_unique(state: &AppState, list: &[(String, i64)], exclude: i64) -> AppResult<()> {
+    for (b, _) in list {
+        let row: Option<(i64,)> =
+            sqlx::query_as("SELECT product_id FROM product_barcodes WHERE barcode = ? AND product_id <> ?")
+                .bind(b)
+                .bind(exclude)
+                .fetch_optional(&state.db)
+                .await?;
+        if row.is_some() {
+            return Err(AppError::BadRequest(format!("条码「{b}」已被其他商品使用")));
+        }
+    }
+    Ok(())
+}
+
+async fn insert_barcodes(state: &AppState, product_id: i64, list: &[(String, i64)]) -> AppResult<()> {
+    for (b, ip) in list {
+        sqlx::query("INSERT INTO product_barcodes (product_id, barcode, is_primary) VALUES (?, ?, ?)")
+            .bind(product_id)
+            .bind(b)
+            .bind(ip)
+            .execute(&state.db)
+            .await?;
+    }
+    Ok(())
 }
 
 /// GET /api/products —— 商品列表（分类过滤 + 搜索）
@@ -76,7 +139,7 @@ async fn list(
         .filter(|s| !s.is_empty())
         .map(str::to_string);
     if qtext.is_some() {
-        sql.push_str(" AND (p.name LIKE ? OR p.barcode LIKE ? OR p.spec LIKE ?)");
+        sql.push_str(" AND (p.name LIKE ? OR p.spec LIKE ? OR EXISTS (SELECT 1 FROM product_barcodes pb WHERE pb.product_id = p.id AND pb.barcode LIKE ?))");
     }
     sql.push_str(" ORDER BY p.id");
 
@@ -156,7 +219,9 @@ async fn create(
     }
 
     let spec = p.spec.as_deref().map(str::trim).unwrap_or("").to_string();
-    let barcode = p.barcode.as_deref().map(str::trim).unwrap_or("").to_string();
+
+    let bc_list = normalize_barcodes(p.barcode.clone(), p.barcodes.clone())?;
+    check_barcodes_unique(&state, &bc_list, 0).await?;
 
     // 商品编码：SP + 10 位序号，逐步递增
     let (max_n,): (Option<i64>,) =
@@ -166,7 +231,7 @@ async fn create(
     let code = format!("SP{:010}", max_n.unwrap_or(0) + 1);
 
     let id = sqlx::query(
-        "INSERT INTO products (code, name, category_id, product_type, unit, spec, barcode, created_by, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO products (code, name, category_id, product_type, unit, spec, created_by, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&code)
     .bind(&name)
@@ -174,12 +239,12 @@ async fn create(
     .bind(ty)
     .bind(&unit)
     .bind(&spec)
-    .bind(&barcode)
     .bind(&auth.username)
     .bind(&auth.username)
     .execute(&state.db)
     .await?
     .last_insert_id() as i64;
+    insert_barcodes(&state, id, &bc_list).await?;
 
     let row = sqlx::query_as::<_, Product>(&format!("{SELECT_ALL} WHERE p.id = ?"))
         .bind(id)
@@ -187,19 +252,34 @@ async fn create(
         .await?;
     Ok(Json(row))
 }
-/// GET /api/products/{id} —— 单个商品（编辑页加载）
+
+#[derive(Debug, Serialize)]
+pub struct ProductDetail {
+    #[serde(flatten)]
+    pub product: Product,
+    /// 全部条码（主条码在前）
+    pub barcodes: Vec<String>,
+}
+
+/// GET /api/products/{id} —— 单个商品（编辑弹窗加载，含全部条码）
 async fn get_one(
     auth: AuthUser,
     State(state): State<AppState>,
     Path(id): Path<i64>,
-) -> AppResult<Json<Product>> {
+) -> AppResult<Json<ProductDetail>> {
     require_perm(&auth, &state.db, "menu:maintenance").await?;
     let row = sqlx::query_as::<_, Product>(&format!("{SELECT_ALL} WHERE p.id = ?"))
         .bind(id)
         .fetch_optional(&state.db)
         .await?;
-    let row = row.ok_or_else(|| AppError::NotFound("商品不存在".into()))?;
-    Ok(Json(row))
+    let product = row.ok_or_else(|| AppError::NotFound("商品不存在".into()))?;
+    let barcodes = sqlx::query_as::<_, String>(
+        "SELECT barcode FROM product_barcodes WHERE product_id = ? ORDER BY is_primary DESC, id",
+    )
+    .bind(id)
+    .fetch_all(&state.db)
+    .await?;
+    Ok(Json(ProductDetail { product, barcodes }))
 }
 
 /// PUT /api/products/{id} —— 编辑商品（类型不可改，单位按现有类型校验）
@@ -265,19 +345,25 @@ async fn update(
     }
 
     let spec = p.spec.as_deref().map(str::trim).unwrap_or("").to_string();
-    let barcode = p.barcode.as_deref().map(str::trim).unwrap_or("").to_string();
+
+    let bc_list = normalize_barcodes(p.barcode.clone(), p.barcodes.clone())?;
+    check_barcodes_unique(&state, &bc_list, id).await?;
     sqlx::query(
-        "UPDATE products SET name = ?, category_id = ?, unit = ?, spec = ?, barcode = ?, updated_by = ? WHERE id = ?",
+        "UPDATE products SET name = ?, category_id = ?, unit = ?, spec = ?, updated_by = ? WHERE id = ?",
     )
     .bind(&name)
     .bind(p.category_id)
     .bind(&unit)
     .bind(&spec)
-    .bind(&barcode)
     .bind(&auth.username)
     .bind(id)
     .execute(&state.db)
     .await?;
+    sqlx::query("DELETE FROM product_barcodes WHERE product_id = ?")
+        .bind(id)
+        .execute(&state.db)
+        .await?;
+    insert_barcodes(&state, id, &bc_list).await?;
 
     let row = sqlx::query_as::<_, Product>(&format!("{SELECT_ALL} WHERE p.id = ?"))
         .bind(id)

@@ -359,10 +359,40 @@ async function handle(req, res, url, body) {
 
 	// ---- 商品 ----
 	const PROD_SELECT = `SELECT p.id, p.code, p.name, p.category_id, c.name AS category_name, p.product_type,
-		p.unit, p.spec, p.barcode, p.created_by, p.updated_by,
+		p.unit, p.spec,
+		(SELECT pb.barcode FROM product_barcodes pb WHERE pb.product_id = p.id AND pb.is_primary = 1 LIMIT 1) AS barcode,
+		(SELECT COUNT(*) FROM product_barcodes pb WHERE pb.product_id = p.id AND pb.is_primary = 0) AS extra_count,
+		p.created_by, p.updated_by,
 		DATE_FORMAT(p.created_at, '%Y-%m-%d %H:%i:%s') AS created_at,
 		DATE_FORMAT(p.updated_at, '%Y-%m-%d %H:%i:%s') AS updated_at
 		FROM products p LEFT JOIN categories c ON c.id = p.category_id`;
+
+	// 条码录入：主条码 + 附加条码；去空、去重；无主条码时第一条附加升为主条码
+	function normalizeBarcodes(primary, extras) {
+		const out = [];
+		const seen = new Set();
+		const push = (raw, isPrimary) => {
+			const b = String(raw ?? '').trim();
+			if (!b) return;
+			if (seen.has(b)) throw new ApiError(400, `条码「${b}」重复`);
+			seen.add(b);
+			out.push({ barcode: b, is_primary: isPrimary });
+		};
+		push(primary, 1);
+		for (const e of Array.isArray(extras) ? extras : []) push(e, 0);
+		if (out.length && !out.some((x) => x.is_primary === 1)) out[0].is_primary = 1;
+		return out;
+	}
+
+	async function checkBarcodesUnique(list, excludeProductId) {
+		for (const it of list) {
+			const [dup] = await pool.query(
+				'SELECT product_id FROM product_barcodes WHERE barcode = ? AND product_id <> ?',
+				[it.barcode, excludeProductId || 0]
+			);
+			if (dup.length) throw new ApiError(400, `条码「${it.barcode}」已被其他商品使用`);
+		}
+	}
 
 	if (p === '/api/products' && m === 'GET') {
 		const auth = await getAuth(req);
@@ -376,7 +406,7 @@ async function handle(req, res, url, body) {
 			args.push(cid);
 		}
 		if (q) {
-			sql += ' AND (p.name LIKE ? OR p.barcode LIKE ? OR p.spec LIKE ?)';
+			sql += ' AND (p.name LIKE ? OR p.spec LIKE ? OR EXISTS (SELECT 1 FROM product_barcodes pb WHERE pb.product_id = p.id AND pb.barcode LIKE ?))';
 			args.push(`%${q}%`, `%${q}%`, `%${q}%`);
 		}
 		sql += ' ORDER BY p.id';
@@ -411,10 +441,18 @@ async function handle(req, res, url, body) {
 			"SELECT MAX(CAST(SUBSTRING(code, 3) AS UNSIGNED)) AS n FROM products WHERE code LIKE 'SP%'"
 		);
 		const code = 'SP' + String((mx[0].n || 0) + 1).padStart(10, '0');
+		const bcList = normalizeBarcodes(body.barcode, body.barcodes);
+		await checkBarcodesUnique(bcList, 0);
 		const [ins] = await pool.query(
-			'INSERT INTO products (code, name, category_id, product_type, unit, spec, barcode, created_by, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-			[code, name, cid, type, unit, String(body.spec ?? '').trim(), String(body.barcode ?? '').trim(), auth.username, auth.username]
+			'INSERT INTO products (code, name, category_id, product_type, unit, spec, created_by, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+			[code, name, cid, type, unit, String(body.spec ?? '').trim(), auth.username, auth.username]
 		);
+		for (const it of bcList) {
+			await pool.query(
+				'INSERT INTO product_barcodes (product_id, barcode, is_primary) VALUES (?, ?, ?)',
+				[ins.insertId, it.barcode, it.is_primary]
+			);
+		}
 		const [rows] = await pool.query(PROD_SELECT + ' WHERE p.id = ?', [ins.insertId]);
 		return send(res, 200, rows[0]);
 	}
@@ -426,7 +464,11 @@ async function handle(req, res, url, body) {
 			await requirePerm(auth, 'menu:maintenance');
 			const [rows] = await pool.query(PROD_SELECT + ' WHERE p.id = ?', [id]);
 			if (!rows.length) throw new ApiError(404, '商品不存在');
-			return send(res, 200, rows[0]);
+			const [pbs] = await pool.query(
+				'SELECT barcode FROM product_barcodes WHERE product_id = ? ORDER BY is_primary DESC, id',
+				[id]
+			);
+			return send(res, 200, { ...rows[0], barcodes: pbs.map((x) => x.barcode) });
 		}
 		if (m === 'PUT') {
 			await requirePerm(auth, 'btn:maintenance:update');
@@ -449,10 +491,19 @@ async function handle(req, res, url, body) {
 					throw new ApiError(400, `单位「${unit}」与商品类型不匹配`);
 				}
 			}
+			const bcList = normalizeBarcodes(body.barcode, body.barcodes);
+			await checkBarcodesUnique(bcList, id);
 			await pool.query(
-				'UPDATE products SET name = ?, category_id = ?, unit = ?, spec = ?, barcode = ?, updated_by = ? WHERE id = ?',
-				[name, cid, unit, String(body.spec ?? '').trim(), String(body.barcode ?? '').trim(), auth.username, id]
+				'UPDATE products SET name = ?, category_id = ?, unit = ?, spec = ?, updated_by = ? WHERE id = ?',
+				[name, cid, unit, String(body.spec ?? '').trim(), auth.username, id]
 			);
+			await pool.query('DELETE FROM product_barcodes WHERE product_id = ?', [id]);
+			for (const it of bcList) {
+				await pool.query(
+					'INSERT INTO product_barcodes (product_id, barcode, is_primary) VALUES (?, ?, ?)',
+					[id, it.barcode, it.is_primary]
+				);
+			}
 			const [out] = await pool.query(PROD_SELECT + ' WHERE p.id = ?', [id]);
 			return send(res, 200, out[0]);
 		}
