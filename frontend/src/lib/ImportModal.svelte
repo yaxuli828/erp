@@ -51,6 +51,37 @@
 		fileName = file.name;
 		try {
 			const rows = await readSheetRows(file);
+			// 表头校验：空文件、或首列表头与模板不符 → 判为格式错误，不计入可成功数
+			if (!rows.length) {
+				showToast('文件为空，请按模板填写后上传');
+				reset();
+				return;
+			}
+			// 表头校验：必须包含模板全部表头（顺序不限），否则判为格式错误/用错模板
+			// 别名范围与各页解析函数一致：名称↔name、别名↔alias
+			const head = (rows[0] || []).map((c) => String(c).trim().toLowerCase());
+			const tokens = (h) => {
+				const x = String(h).trim().toLowerCase();
+				if (x === '名称') return ['名称', 'name'];
+				if (x === '别名') return ['别名', 'alias'];
+				return [x];
+			};
+			const missing = headers.filter((h) => !tokens(h).some((t) => head.includes(t)));
+			if (missing.length) {
+				items = [];
+				errors = [];
+				warnings = [];
+				problems = [
+					{
+						rowNo: 1,
+						cols: (rows[0] || []).map((c) => String(c)),
+						reason: `文件表头不匹配：缺少「${missing.join('、')}」，请下载模板核对`,
+					},
+				];
+				failed = [];
+				created = 0;
+				return;
+			}
 			const r = validate(rows, existing);
 			items = r.items;
 			errors = r.errors;
