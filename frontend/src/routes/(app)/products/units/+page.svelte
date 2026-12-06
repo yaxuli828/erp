@@ -223,7 +223,8 @@
 	th { background: #f5f7fa; color: #666; font-size: 0.85rem; font-weight: 600; text-align: left; padding: 0.65rem 0.9rem; white-space: nowrap; }
 	td { padding: 0.65rem 0.9rem; border-bottom: 1px solid #f0f0f0; font-size: 0.9rem; white-space: nowrap; }
 	tbody tr:last-child td { border-bottom: none; }
-	tbody tr:hover td { background: #f5f9ff; }
+	tbody tr:nth-child(even) td { background: #fafafa; }
+	tbody tr:hover td { background: #f0f7ff; }
 	.ops { white-space: nowrap; }
 	.ops button { padding: 0.25rem 0.7rem; font-size: 0.85rem; background: #fff; border: 1px solid #d9d9d9; border-radius: 4px; color: #1677ff; cursor: pointer; }
 	.ops button.danger { color: #c0392b; }
