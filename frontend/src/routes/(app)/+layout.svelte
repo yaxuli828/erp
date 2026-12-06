@@ -64,15 +64,14 @@
 	}
 	.brand { font-weight: 700; margin-right: 0.5rem; }
 	nav a { color: #ffffffb3; text-decoration: none; padding: 0.3rem 0.6rem; border-radius: 4px; }
-	nav a.active { background: #1677ff; color: #fff; }
+	nav a:hover, nav a.active { background: rgb(255 255 255 / 0.1); color: #fff; }
 	.menu { position: relative; }
 	.menu > span { color: #ffffffb3; padding: 0.3rem 0.6rem; border-radius: 4px; display: inline-block; cursor: default; }
-	.menu.active > span { background: #1677ff; color: #fff; }
-	.menu:hover > span { color: #fff; }
+	.menu:hover > span, .menu.active > span { background: rgb(255 255 255 / 0.1); color: #fff; }
 	.dropdown { display: none; position: absolute; top: 100%; left: 0; min-width: 110px; background: #002140; border-radius: 4px; box-shadow: 0 2px 8px rgb(0 0 0 / 0.3); padding: 0.3rem 0; z-index: 10; }
 	.menu:hover .dropdown { display: block; }
 	.dropdown a { display: block; padding: 0.4rem 0.9rem; }
-	.dropdown a:hover { background: #1677ff; color: #fff; }
+	.dropdown a:hover, .dropdown a.active { background: rgb(255 255 255 / 0.1); color: #fff; }
 	.spacer { flex: 1; }
 	.who { font-size: 0.85rem; color: #ffffffb3; }
 	nav button { border: 1px solid #ffffff59; background: transparent; color: #fff; border-radius: 4px; padding: 0.25rem 0.7rem; cursor: pointer; }
