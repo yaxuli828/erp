@@ -128,6 +128,7 @@
 
 <div class="overlay" onclick={() => onclose?.()}>
 	<div class="modal import-modal" role="dialog" aria-modal="true" onclick={(e) => e.stopPropagation()}>
+		{#if toast}<div class="imp-toast" role="alert">{toast}</div>{/if}
 		<div class="modal-head">
 			<h2>{title}</h2>
 			<button type="button" class="modal-close" onclick={() => onclose?.()} aria-label="关闭" title="关闭">
@@ -187,7 +188,7 @@
 	</div>
 </div>
 
-{#if toast}<div class="imp-toast" role="alert">{toast}</div>{/if}
+
 
 <style>
 	.overlay { position: fixed; inset: 0; background: rgb(0 0 0 / 0.35); display: flex; align-items: center; justify-content: center; z-index: 50; }
@@ -215,5 +216,6 @@
 	.import-actions button { padding: 0.4rem 0.9rem; border: 1px solid #ccc; border-radius: 4px; background: #f5f5f5; cursor: pointer; }
 	.import-actions button.primary { background: #1677ff; border-color: #1677ff; color: #fff; }
 	.import-actions button:disabled { opacity: 0.6; cursor: default; }
-	.imp-toast { position: fixed; top: 24px; left: 50%; transform: translateX(-50%); background: rgb(0 0 0 / 0.75); color: #fff; padding: 0.5rem 1.2rem; border-radius: 4px; font-size: 0.9rem; z-index: 100; }
+	.imp-toast { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); background: rgb(0 0 0 / 0.75); color: #fff; padding: 0.5rem 1.2rem; border-radius: 4px; font-size: 0.9rem; z-index: 100; }
+	.import-modal { position: relative; }
 </style>

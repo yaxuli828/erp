@@ -202,7 +202,7 @@
 <h1>角色管理</h1>
 
 {#if error}<p class="error">{error}</p>{/if}
-{#if toast}<div class="toast" role="alert">{toast}</div>{/if}
+{#if toast && !showRole && !showPerm}<div class="toast" role="alert">{toast}</div>{/if}
 
 <div class="toolbar">
 	<div class="search">
@@ -247,6 +247,7 @@
 {#if showRole}
 	<div class="overlay" onclick={() => (showRole = false)}>
 		<div class="modal xwide" role="dialog" aria-modal="true" onclick={(e) => e.stopPropagation()}>
+			{#if toast}<div class="toast" role="alert">{toast}</div>{/if}>
 			<h2>{roleEditId ? '配置权限' : '新增角色'}</h2>
 			<form onsubmit={(e) => { e.preventDefault(); saveRole(); }}>
 				<div class="row3">
@@ -267,6 +268,7 @@
 {#if showPerm}
 	<div class="overlay" onclick={() => (showPerm = false)}>
 		<div class="modal xwide" role="dialog" aria-modal="true" onclick={(e) => e.stopPropagation()}>
+			{#if toast}<div class="toast" role="alert">{toast}</div>{/if}>
 			<h2>配置权限 - {permRoleName}</h2>
 			{#if permAdmin}<p class="muted" style="margin: -0.4rem 0 0.8rem;">超级管理员默认拥有全部权限，不可配置</p>{/if}
 			<PermConfig perms={perms} bind:states disabled={permAdmin} />
@@ -314,4 +316,6 @@
 	.pager button { padding: 0.3rem 0.7rem; border: 1px solid #d9d9d9; border-radius: 4px; background: #fff; cursor: pointer; }
 	.pager button:disabled { opacity: 0.5; cursor: default; }
 	.toast { position: fixed; top: 24px; left: 50%; transform: translateX(-50%); background: rgb(0 0 0 / 0.75); color: #fff; padding: 0.5rem 1.2rem; border-radius: 4px; font-size: 0.9rem; z-index: 100; }
+	.modal { position: relative; }
+	.modal .toast { position: absolute; top: 10px; }
 </style>

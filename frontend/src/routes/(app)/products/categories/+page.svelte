@@ -243,7 +243,7 @@
 <h1>分类维护</h1>
 
 {#if error}<p class="error">{error}</p>{/if}
-{#if toast}<div class="toast" role="alert">{toast}</div>{/if}
+{#if toast && !showCat && !showDel}<div class="toast" role="alert">{toast}</div>{/if}
 
 <div class="toolbar">
 	{#if session.can('btn:categories:search')}
@@ -318,6 +318,7 @@
 {#if showCat}
 	<div class="overlay" onclick={() => (showCat = false)}>
 		<div class="modal" role="dialog" aria-modal="true" onclick={(e) => e.stopPropagation()}>
+			{#if toast}<div class="toast" role="alert">{toast}</div>{/if}
 			<h2>{catEditId ? '分类改名' : catForm.parent_id ? '新增子分类' : '新增一级分类'}</h2>
 			<form onsubmit={(e) => { e.preventDefault(); saveCat(); }}>
 				{#if catForm.parent_id}
@@ -336,6 +337,7 @@
 {#if showDel}
 	<div class="overlay" onclick={() => (showDel = false)}>
 		<div class="modal" role="dialog" aria-modal="true" onclick={(e) => e.stopPropagation()}>
+			{#if toast}<div class="toast" role="alert">{toast}</div>{/if}
 			<h2>删除分类</h2>
 			<p>确定删除分类「{delTarget?.name}」吗？</p>
 			<div class="actions">
@@ -389,4 +391,6 @@
 	.modal input:focus { outline: none; border-color: #1677ff; }
 	.modal .actions { display: flex; gap: 0.5rem; justify-content: flex-end; margin-top: 0.8rem; }
 	.toast { position: fixed; top: 24px; left: 50%; transform: translateX(-50%); background: rgb(0 0 0 / 0.75); color: #fff; padding: 0.5rem 1.2rem; border-radius: 4px; font-size: 0.9rem; z-index: 100; }
+	.modal { position: relative; }
+	.modal .toast { position: absolute; top: 10px; }
 </style>

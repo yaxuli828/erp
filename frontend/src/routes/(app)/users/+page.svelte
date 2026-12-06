@@ -226,7 +226,7 @@
 <h1>用户管理</h1>
 
 {#if error}<p class="error">{error}</p>{/if}
-{#if toast}<div class="toast" role="alert">{toast}</div>{/if}
+{#if toast && !showUser}<div class="toast" role="alert">{toast}</div>{/if}
 
 <div class="toolbar">
 	<div class="search">
@@ -290,6 +290,7 @@
 {#if showUser}
 	<div class="overlay" onclick={() => (showUser = false)}>
 		<div class="modal" role="dialog" aria-modal="true" onclick={(e) => e.stopPropagation()}>
+			{#if toast}<div class="toast" role="alert">{toast}</div>{/if}
 			<h2>{userEditId ? '编辑用户' : '新增用户'}</h2>
 			<form onsubmit={(e) => { e.preventDefault(); saveUser(); }}>
 				<label>用户名 *<input bind:value={userForm.username} disabled={!!userEditId} autocomplete="off" /></label>
@@ -354,4 +355,6 @@
 	.pager button { padding: 0.3rem 0.7rem; border: 1px solid #d9d9d9; border-radius: 4px; background: #fff; cursor: pointer; }
 	.pager button:disabled { opacity: 0.5; cursor: default; }
 	.toast { position: fixed; top: 24px; left: 50%; transform: translateX(-50%); background: rgb(0 0 0 / 0.75); color: #fff; padding: 0.5rem 1.2rem; border-radius: 4px; font-size: 0.9rem; z-index: 100; }
+	.modal { position: relative; }
+	.modal .toast { position: absolute; top: 10px; }
 </style>
