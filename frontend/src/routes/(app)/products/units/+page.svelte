@@ -3,7 +3,6 @@
 	import { api } from '$lib/api';
 
 	let list = $state([]);
-	let filterType = $state('');
 	let error = $state('');
 	let showForm = $state(false);
 	let editId = $state(0);
@@ -65,14 +64,6 @@
 {#if error}<p class="error">{error}</p>{/if}
 
 <div class="toolbar">
-	<label class="inline">
-		类型
-		<select bind:value={filterType} onchange={load}>
-			<option value="">全部</option>
-			<option value="weight">计重</option>
-			<option value="count">计数</option>
-		</select>
-	</label>
 	<button class="primary" onclick={startCreate}>新增计数单位</button>
 </div>
 
@@ -119,8 +110,7 @@
 
 <style>
 	h1 { font-size: 1.4rem; }
-	.toolbar { display: flex; gap: 0.8rem; align-items: center; margin-bottom: 1rem; }
-	label.inline { display: flex; align-items: center; gap: 0.4rem; font-size: 0.85rem; color: #666; }
+	.toolbar { display: flex; gap: 0.8rem; align-items: center; justify-content: flex-end; margin-bottom: 1rem; }
 	.card { background: #fff; border: 1px solid #eee; border-radius: 8px; padding: 1rem; margin-bottom: 1rem; max-width: 560px; }
 	.card h2 { font-size: 1rem; margin: 0 0 0.8rem; }
 	label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.85rem; color: #666; margin-bottom: 0.6rem; }
