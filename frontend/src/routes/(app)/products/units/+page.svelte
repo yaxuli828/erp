@@ -3,6 +3,8 @@
 	import { api } from '$lib/api';
 
 	let list = $state([]);
+	let query = $state('');
+	let applied = $state('');
 	let error = $state('');
 	let showForm = $state(false);
 	let editId = $state(0);
@@ -15,6 +17,18 @@
 		toast = msg;
 		if (toastTimer) clearTimeout(toastTimer);
 		toastTimer = setTimeout(() => (toast = ''), 2500);
+	}
+
+	const visible = $derived(
+		list.filter((u) => {
+			const q = applied.trim();
+			if (!q) return true;
+			return u.name.includes(q) || (u.alias || '').includes(q);
+		})
+	);
+
+	function doSearch() {
+		applied = query;
 	}
 
 	async function load() {
@@ -75,6 +89,19 @@
 {#if error}<p class="error">{error}</p>{/if}
 
 <div class="toolbar">
+	<div class="search">
+		<input
+			placeholder="搜索单位名称 / 别名"
+			bind:value={query}
+			onkeydown={(e) => e.key === 'Enter' && doSearch()}
+		/>
+		<button class="search-btn" onclick={doSearch} aria-label="搜索" title="搜索">
+			<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+				<circle cx="11" cy="11" r="7" />
+				<line x1="16.5" y1="16.5" x2="21" y2="21" />
+			</svg>
+		</button>
+	</div>
 	<button class="primary" onclick={startCreate}>新增单位</button>
 </div>
 
@@ -104,7 +131,7 @@
 			<tr><th>名称</th><th>类型</th><th>来源</th><th>别名</th><th>建立人</th><th>建立时间</th><th>修改人</th><th>最后修改时间</th><th>操作</th></tr>
 		</thead>
 		<tbody>
-			{#each list as u (u.id)}
+			{#each visible as u (u.id)}
 				<tr>
 					<td>{u.name}</td>
 					<td>{u.unit_type === 'weight' ? '计重' : '计数'}</td>
@@ -133,7 +160,24 @@
 
 <style>
 	h1 { font-size: 1.4rem; }
-	.toolbar { display: flex; gap: 0.8rem; align-items: center; justify-content: flex-end; margin-bottom: 1rem; }
+	.toolbar { display: flex; gap: 0.8rem; align-items: center; justify-content: space-between; margin-bottom: 1rem; }
+	.search { position: relative; display: flex; align-items: center; }
+	.search input { width: 260px; padding: 0.45rem 2.2rem 0.45rem 0.7rem; border: 1px solid #ccc; border-radius: 4px; }
+	.search input:focus { outline: none; border-color: #1677ff; }
+	.search-btn {
+		position: absolute;
+		right: 4px;
+		top: 50%;
+		transform: translateY(-50%);
+		background: none;
+		border: none;
+		padding: 2px;
+		cursor: pointer;
+		color: #999;
+		display: flex;
+		align-items: center;
+	}
+	.search-btn:hover { color: #1677ff; }
 	.overlay { position: fixed; inset: 0; background: rgb(0 0 0 / 0.35); display: flex; align-items: center; justify-content: center; z-index: 50; }
 	.modal { background: #fff; border-radius: 8px; padding: 1.2rem 1.4rem; width: 360px; max-width: 92vw; box-shadow: 0 4px 20px rgb(0 0 0 / 0.18); }
 	.modal h2 { font-size: 1rem; margin: 0 0 0.9rem; }
