@@ -78,6 +78,6 @@
 	.spacer { flex: 1; }
 	.who { font-size: 0.85rem; color: #ffffffb3; align-self: center; }
 	nav button { border: 1px solid #ffffff59; background: transparent; color: #fff; border-radius: 4px; padding: 0.25rem 0.7rem; cursor: pointer; align-self: center; }
-	main { max-width: 860px; margin: 1.5rem auto; padding: 0 1rem; font-family: system-ui, sans-serif; }
+	main { padding: 1.5rem; font-family: system-ui, sans-serif; }
 	.loading { padding: 3rem; text-align: center; color: #888; }
 </style>
