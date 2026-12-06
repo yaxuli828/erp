@@ -1,4 +1,5 @@
 <script>
+	import { goto } from '$app/navigation';
 	import { api } from '$lib/api';
 
 	let me = $state(null);
@@ -13,6 +14,10 @@
 			me = await api('/api/auth/me');
 			if (me.role === 'admin') users = await api('/api/users');
 		} catch (e) {
+			if (e.status === 401) {
+				await goto('/login');
+				return;
+			}
 			error = e.message;
 		}
 	}

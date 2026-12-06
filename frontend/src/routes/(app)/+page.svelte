@@ -1,4 +1,5 @@
 <script>
+	import { goto } from '$app/navigation';
 	import { api } from '$lib/api';
 
 	let health = $state(null);
@@ -14,6 +15,10 @@
 			health = await api('/api/health');
 			items = await api('/api/items');
 		} catch (e) {
+			if (e.status === 401) {
+				await goto('/login');
+				return;
+			}
 			error = e.message;
 		}
 	}

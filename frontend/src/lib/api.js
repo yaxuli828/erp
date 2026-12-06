@@ -24,9 +24,9 @@ export async function api(path, options = {}) {
 	const res = await fetch(path, { ...options, headers });
 
 	if (res.status === 401) {
+		// 只清令牌并抛错；跳转登录页由各页面/布局自行处理（SPA 路由，避免整页刷新）
 		clearToken();
 		const body = await res.json().catch(() => ({}));
-		if (!location.pathname.startsWith('/login')) location.href = '/login';
 		const err = new Error(body.error || '登录已过期，请重新登录');
 		err.status = 401;
 		throw err;
