@@ -57,11 +57,17 @@
 				reset();
 				return;
 			}
+			// 表头校验：必须包含模板全部表头（顺序不限），否则判为格式错误/用错模板
+			// 别名范围与各页解析函数一致：名称↔name、别名↔alias
 			const head = (rows[0] || []).map((c) => String(c).trim().toLowerCase());
-			const need = String(headers[0] || '').trim().toLowerCase();
-			// 与各页解析函数的表头识别范围保持一致（单位解析额外接受 name）
-			const aliases = need === '名称' ? ['名称', 'name'] : [need];
-			if (need && !aliases.some((a) => head.includes(a))) {
+			const tokens = (h) => {
+				const x = String(h).trim().toLowerCase();
+				if (x === '名称') return ['名称', 'name'];
+				if (x === '别名') return ['别名', 'alias'];
+				return [x];
+			};
+			const missing = headers.filter((h) => !tokens(h).some((t) => head.includes(t)));
+			if (missing.length) {
 				items = [];
 				errors = [];
 				warnings = [];
@@ -69,7 +75,7 @@
 					{
 						rowNo: 1,
 						cols: (rows[0] || []).map((c) => String(c)),
-						reason: `文件表头不匹配：首列应为「${headers[0]}」，请下载模板核对`,
+						reason: `文件表头不匹配：缺少「${missing.join('、')}」，请下载模板核对`,
 					},
 				];
 				failed = [];
