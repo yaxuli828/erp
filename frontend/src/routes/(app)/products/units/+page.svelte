@@ -127,7 +127,7 @@
 
 <table>
 	<thead>
-		<tr><th>名称</th><th>类型</th><th>来源</th><th>别名</th><th></th></tr>
+		<tr><th>名称</th><th>类型</th><th>来源</th><th>别名</th><th>操作</th></tr>
 	</thead>
 	<tbody>
 		{#each list as u (u.id)}
