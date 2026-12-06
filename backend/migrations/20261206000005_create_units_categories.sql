@@ -1,4 +1,4 @@
--- 商品主数据附属：单位与分类
+-- 商品主数据附属：单位
 -- 计重单位由系统内置（含以克为基准的换算率），不可增删改；计数单位由用户维护
 CREATE TABLE IF NOT EXISTS units (
     id         BIGINT       NOT NULL AUTO_INCREMENT PRIMARY KEY,
@@ -29,11 +29,3 @@ INSERT INTO units (name, unit_type, source, alias, created_by, updated_by) VALUE
     ('包', 'count', 'custom', '', 'system', 'system'),
     ('片', 'count', 'custom', '', 'system', 'system'),
     ('盒', 'count', 'custom', '', 'system', 'system');
-
-CREATE TABLE IF NOT EXISTS categories (
-    id         BIGINT       NOT NULL AUTO_INCREMENT PRIMARY KEY,
-    name       VARCHAR(64)  NOT NULL UNIQUE COMMENT '分类名称',
-    remark     VARCHAR(255) NOT NULL DEFAULT '' COMMENT '备注',
-    created_at DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;

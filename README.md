@@ -66,14 +66,8 @@ npm run dev
 | GET | `/api/auth/bootstrap` | 无 | 系统是否需要初始注册（无用户时为 true） |
 | POST | `/api/auth/register` | 仅初始 | 创建首个管理员（有用户后返回 403） |
 | GET | `/api/auth/me` | Bearer | 当前登录用户 |
-| GET | `/api/products` | Bearer | 商品列表（?q= 模糊搜索） |
-| POST | `/api/products` | Bearer | 新建商品 |
-| PUT | `/api/products/:id` | Bearer | 更新商品 |
-| DELETE | `/api/products/:id` | Bearer | 删除商品 |
 | GET | `/api/units` | Bearer | 单位列表 |
 | POST/PUT/DELETE | `/api/units(/:id)` | Bearer | 单位维护 |
-| GET | `/api/categories` | Bearer | 分类列表 |
-| POST/PUT/DELETE | `/api/categories(/:id)` | Bearer | 分类维护 |
 | GET | `/api/users` | Bearer·管理员 | 用户列表 |
 | POST | `/api/users` | Bearer·管理员 | 创建用户 `{username, password, display_name?, role?}` |
 | PUT | `/api/users/:id` | Bearer·管理员 | 修改显示名/角色/重置密码 |
