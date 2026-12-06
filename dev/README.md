@@ -37,6 +37,17 @@ MYSQL_HOST=<运行MySQL的容器IP> MYSQL_USER=root MYSQL_PASSWORD=root node api
 本对话工作区当前实例：容器内 `127.0.0.1:3306`（容器网络 IP `172.18.0.5`），库名 `erp`，账号 `root/root`。
 MariaDB 为手动拉起：`mariadbd --user=root --datadir=/var/lib/mysql --socket=/run/mysqld/mysqld.sock --port=3306 --bind-address=0.0.0.0 &`，容器重启后需重新执行。
 
+## 自动化测试
+
+```bash
+node dev/tests/run-tests.mjs
+```
+
+- API 契约测试：在独立测试库 `erp_test` 上临时起一个 api-server 实例，覆盖鉴权/单位/分类/用户/角色权限的增删改查与导入（含多级分类、重复拦截、自保管理员等分支），跑完自动删库清理；
+- 前端解析测试：`frontend/tests/parse.test.mjs`，覆盖 `parseUnitRows` 的表头识别、缺名、重复、已存在、空文件等分支。
+
+需要本机 MySQL（脚本用 `mysql` 客户端建测试库）与 `dev/`、`frontend/` 的 npm 依赖。
+
 ## 已知限制
 
 - 平台共享预览浏览器跑在执行机上，弹不出本机系统文件对话框，「选择文件」看起来无反应；
