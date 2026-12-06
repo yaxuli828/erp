@@ -201,7 +201,7 @@
 	{:else if col.key === 'updated_at'}{row.updated_at || '-'}
 	{:else if col.key === 'ops'}
 		{#if session.can('btn:permission:update')}
-			<button onclick={() => startEdit(row)}>编辑</button>
+			<button onclick={() => startEditUser(row)}>编辑</button>
 		{/if}
 		{#if session.can('btn:permission:delete')}
 			<button class="danger" onclick={() => deleteUser(row)}>删除</button>

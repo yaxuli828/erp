@@ -349,14 +349,33 @@ async function handle(req, res, url, body) {
 		for (const r of rows) r.roles = await userRoleCodes(r.id);
 		return send(res, 200, rows);
 	}
-	async function createUser(it, by) {
+	// 与 Rust 后端一致：角色用 role_ids；导入场景兼容 roles(码数组)/role(码字符串)
+	async function createUser(it) {
 		const hash = bcrypt.hashSync(it.password || '123456', 10);
-		const [r] = await pool.query('INSERT INTO users (username, password_hash, display_name, role) VALUES (?, ?, ?, ?)', [it.username, hash, it.display_name || it.username, it.role === 'admin' ? 'admin' : 'operator']);
-		const codes = Array.isArray(it.roles) ? it.roles : [];
-		for (const code of codes) {
-			const [rr] = await pool.query('SELECT id FROM roles WHERE code = ?', [code]);
-			if (rr[0]) await pool.query('INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)', [r.insertId, rr[0].id]);
+		let legacy = 'operator';
+		const ids = [];
+		const push = (code) => {
+			if (code === 'admin') legacy = 'admin';
+		};
+		if (Array.isArray(it.role_ids)) {
+			for (const rid of it.role_ids) {
+				const [rr] = await pool.query('SELECT id, code FROM roles WHERE id = ?', [rid]);
+				if (!rr[0]) throw new ApiError(400, `角色 ${rid} 不存在`);
+				ids.push(rr[0].id);
+				push(rr[0].code);
+			}
+		} else {
+			const codes = Array.isArray(it.roles) ? it.roles : typeof it.role === 'string' && it.role.trim() ? [it.role.trim()] : [];
+			for (const code of codes) {
+				const [rr] = await pool.query('SELECT id, code FROM roles WHERE code = ?', [code]);
+				if (rr[0]) {
+					ids.push(rr[0].id);
+					push(rr[0].code);
+				}
+			}
 		}
+		const [r] = await pool.query('INSERT INTO users (username, password_hash, display_name, role) VALUES (?, ?, ?, ?)', [it.username, hash, it.display_name || it.username, legacy]);
+		for (const id of ids) await pool.query('INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)', [r.insertId, id]);
 		return r.insertId;
 	}
 	if (p === '/api/users' && m === 'POST') {
@@ -392,16 +411,26 @@ async function handle(req, res, url, body) {
 		const auth = await getAuth(req);
 		if (m === 'PUT') {
 			await requirePerm(auth, 'btn:users:update');
+			// 与 Rust 后端一致：role_ids 重设角色，并同步 legacy role 列；禁止取消自己的管理员角色
+			if (Array.isArray(body.role_ids)) {
+				const codes = [];
+				for (const rid of body.role_ids) {
+					const [rr] = await pool.query('SELECT id, code FROM roles WHERE id = ?', [rid]);
+					if (!rr[0]) throw new ApiError(400, `角色 ${rid} 不存在`);
+					codes.push(rr[0].code);
+				}
+				if (id === auth.id && !codes.includes('admin')) throw new ApiError(400, '不能取消自己的管理员角色');
+				await pool.query('DELETE FROM user_roles WHERE user_id = ?', [id]);
+				for (const rid of body.role_ids) await pool.query('INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)', [id, rid]);
+				await pool.query('UPDATE users SET role = ? WHERE id = ?', [codes.includes('admin') ? 'admin' : 'operator', id]);
+			}
 			if (body.display_name !== undefined) await pool.query('UPDATE users SET display_name = ? WHERE id = ?', [body.display_name, id]);
 			if (body.password) await pool.query('UPDATE users SET password_hash = ? WHERE id = ?', [bcrypt.hashSync(body.password, 10), id]);
-			if (Array.isArray(body.roles)) {
-				await pool.query('DELETE FROM user_roles WHERE user_id = ?', [id]);
-				for (const code of body.roles) {
-					const [rr] = await pool.query('SELECT id FROM roles WHERE code = ?', [code]);
-					if (rr[0]) await pool.query('INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)', [id, rr[0].id]);
-				}
-			}
-			return send(res, 200, { id });
+			const [u] = await pool.query('SELECT id, username, display_name, role FROM users WHERE id = ?', [id]);
+			if (!u.length) throw new ApiError(404, '用户不存在');
+			const out = u[0];
+			out.roles = await userRoleCodes(id);
+			return send(res, 200, out);
 		}
 		if (m === 'DELETE') {
 			await requirePerm(auth, 'btn:users:delete');
