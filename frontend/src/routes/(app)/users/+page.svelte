@@ -190,9 +190,9 @@
 		<div class="modal" role="dialog" aria-modal="true" onclick={(e) => e.stopPropagation()}>
 			<h2>{userEditId ? '编辑用户' : '新增用户'}</h2>
 			<form onsubmit={(e) => { e.preventDefault(); saveUser(); }}>
-				<label>用户名 *<input bind:value={userForm.username} disabled={!!userEditId} required /></label>
-				<label>{userEditId ? '新密码（留空不修改）' : '密码（至少 6 位）'}<input bind:value={userForm.password} type="password" required={!userEditId} /></label>
-				<label>显示名<input bind:value={userForm.display_name} /></label>
+				<label>用户名 *<input bind:value={userForm.username} disabled={!!userEditId} autocomplete="off" required /></label>
+				<label>{userEditId ? '新密码（留空不修改）' : '密码（至少 6 位）'}<input bind:value={userForm.password} type="password" autocomplete="new-password" required={!userEditId} /></label>
+				<label>显示名<input bind:value={userForm.display_name} autocomplete="off" /></label>
 				<div class="cb-group">
 					<span class="cb-title">角色</span>
 					<div class="cb-grid">
