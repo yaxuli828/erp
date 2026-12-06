@@ -275,7 +275,7 @@
 					<td>{r.name}</td>
 					<td>{r.remark || '-'}</td>
 					<td>
-						{#if r.is_system}<span class="tag system">系统内置</span>{:else}<span class="tag">自定义</span>{/if}
+						{#if r.is_system}<span class="tag system">系统内置</span>{:else}<span class="tag">手动建立</span>{/if}
 					</td>
 					<td class="ops">
 						{#if r.is_system}
