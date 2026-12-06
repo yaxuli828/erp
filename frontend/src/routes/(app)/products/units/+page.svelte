@@ -12,7 +12,52 @@
 	let form = $state({ name: '', alias: '' });
 	let toast = $state('');
 	let toastTimer = null;
+	let showCols = $state(false);
 
+	// ---- 列配置（显示/排序，操作列固定）----
+	const COL_LABELS = {
+		name: '名称',
+		unit_type: '类型',
+		source: '来源',
+		alias: '别名',
+		created_by: '建立人',
+		created_at: '建立时间',
+		updated_by: '修改人',
+		updated_at: '最后修改时间'
+	};
+	const COL_KEY = 'erp_units_columns';
+	const DEFAULT_COLS = Object.keys(COL_LABELS).map((key) => ({ key, visible: true }));
+
+	function loadCols() {
+		try {
+			const raw = localStorage.getItem(COL_KEY);
+			if (raw) {
+				const parsed = JSON.parse(raw);
+				if (Array.isArray(parsed) && parsed.length) return parsed;
+			}
+		} catch {}
+		return DEFAULT_COLS.map((c) => ({ ...c }));
+	}
+	let colConfig = $state(loadCols());
+
+	function saveCols() {
+		localStorage.setItem(COL_KEY, JSON.stringify(colConfig));
+	}
+	function toggleCol(col) {
+		col.visible = !col.visible;
+		saveCols();
+	}
+	function moveCol(i, dir) {
+		const j = i + dir;
+		if (j < 0 || j >= colConfig.length) return;
+		const arr = colConfig;
+		[arr[i], arr[j]] = [arr[j], arr[i]];
+		colConfig = arr;
+		saveCols();
+	}
+	const visibleCols = $derived(colConfig.filter((c) => c.visible));
+
+	// ---- 数据 ----
 	function showToast(msg) {
 		toast = msg;
 		if (toastTimer) clearTimeout(toastTimer);
@@ -35,9 +80,7 @@
 	const PAGE_SIZES = [100, 300, 500, 800];
 	let pageSize = $state(100);
 	let page = $state(1);
-	const paged = $derived(
-		visible.slice((page - 1) * pageSize, page * pageSize)
-	);
+	const paged = $derived(visible.slice((page - 1) * pageSize, page * pageSize));
 	const totalPages = $derived(Math.max(1, Math.ceil(visible.length / pageSize)));
 
 	async function load() {
@@ -93,6 +136,20 @@
 	load();
 </script>
 
+{#snippet cell(u, key)}
+	{#if key === 'name'}{u.name}
+	{:else if key === 'unit_type'}{u.unit_type === 'weight' ? '计重' : '计数'}
+	{:else if key === 'source'}
+		{#if u.source === 'system'}<span class="tag system">系统内置</span>
+		{:else}<span class="tag">手动建立</span>{/if}
+	{:else if key === 'alias'}{u.alias || '-'}
+	{:else if key === 'created_by'}{u.created_by || '-'}
+	{:else if key === 'created_at'}{u.created_at || '-'}
+	{:else if key === 'updated_by'}{u.updated_by || '-'}
+	{:else if key === 'updated_at'}{u.updated_at || '-'}
+	{/if}
+{/snippet}
+
 <h1>单位维护</h1>
 
 {#if error}<p class="error">{error}</p>{/if}
@@ -134,12 +191,39 @@
 	</div>
 {/if}
 
+{#if showCols}
+	<div class="overlay" onclick={() => (showCols = false)}>
+		<div class="modal" role="dialog" aria-modal="true" onclick={(e) => e.stopPropagation()}>
+			<h2>列设置</h2>
+			<p class="hint">勾选要显示的列，用 ↑↓ 调整顺序；操作列固定显示、不受影响</p>
+			{#each colConfig as col, i (col.key)}
+				<div class="col-row">
+					<label class="cb">
+						<input type="checkbox" checked={col.visible} onchange={() => toggleCol(col)} />
+						{COL_LABELS[col.key]}
+					</label>
+					<span class="sp"></span>
+					<button disabled={i === 0} onclick={() => moveCol(i, -1)} aria-label="上移">↑</button>
+					<button disabled={i === colConfig.length - 1} onclick={() => moveCol(i, 1)} aria-label="下移">↓</button>
+				</div>
+			{/each}
+			<div class="actions">
+				<button class="primary" onclick={() => (showCols = false)}>完成</button>
+			</div>
+		</div>
+	</div>
+{/if}
+
 <div class="table-card">
 	<table>
 		<thead>
-			<tr><th>名称</th><th>类型</th><th>来源</th><th>别名</th><th>建立人</th><th>建立时间</th><th>修改人</th><th>最后修改时间</th><th>操作</th>
+			<tr>
+				{#each visibleCols as col (col.key)}
+					<th>{COL_LABELS[col.key]}</th>
+				{/each}
+				<th>操作</th>
 				<th class="gear-th">
-					<button class="gear-btn" title="设置" onclick={() => showToast('列设置功能开发中')} aria-label="设置">
+					<button class="gear-btn" title="列设置" onclick={() => (showCols = true)} aria-label="列设置">
 						<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
 							<circle cx="12" cy="12" r="3" />
 							<path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
@@ -151,17 +235,9 @@
 		<tbody>
 			{#each paged as u (u.id)}
 				<tr>
-					<td>{u.name}</td>
-					<td>{u.unit_type === 'weight' ? '计重' : '计数'}</td>
-					<td>
-						{#if u.source === 'system'}<span class="tag system">系统内置</span>
-						{:else}<span class="tag">手动建立</span>{/if}
-					</td>
-					<td>{u.alias || '-'}</td>
-					<td>{u.created_by || '-'}</td>
-					<td>{u.created_at || '-'}</td>
-					<td>{u.updated_by || '-'}</td>
-					<td>{u.updated_at || '-'}</td>
+					{#each visibleCols as col (col.key)}
+						<td>{@render cell(u, col.key)}</td>
+					{/each}
 					<td class="ops">
 						{#if u.source === 'system'}
 							<span class="muted">不可修改</span>
@@ -170,6 +246,7 @@
 							<button class="danger" onclick={() => remove(u)}>删除</button>
 						{/if}
 					</td>
+					<td class="gear-td"></td>
 				</tr>
 			{/each}
 		</tbody>
@@ -212,22 +289,20 @@
 		align-items: center;
 	}
 	.search-btn:hover { color: #1677ff; }
-	.pager { display: flex; gap: 0.6rem; align-items: center; justify-content: flex-end; margin-top: 0.8rem; }
-	.pager .ps { display: flex; align-items: center; gap: 0.4rem; font-size: 0.85rem; color: #666; margin-right: auto; }
-	.pager .ps select { padding: 0.25rem 0.4rem; border: 1px solid #d9d9d9; border-radius: 4px; }
-	.pager button { padding: 0.3rem 0.8rem; border: 1px solid #d9d9d9; border-radius: 4px; background: #fff; cursor: pointer; }
-	.pager button:disabled { color: #bbb; cursor: default; }
-	.pager .total, .pager .info { font-size: 0.85rem; color: #666; }
 	.overlay { position: fixed; inset: 0; background: rgb(0 0 0 / 0.35); display: flex; align-items: center; justify-content: center; z-index: 50; }
-	.modal { background: #fff; border-radius: 8px; padding: 1.2rem 1.4rem; width: 360px; max-width: 92vw; box-shadow: 0 4px 20px rgb(0 0 0 / 0.18); }
+	.modal { background: #fff; border-radius: 8px; padding: 1.2rem 1.4rem; width: 360px; max-width: 92vw; max-height: 80vh; overflow-y: auto; box-shadow: 0 4px 20px rgb(0 0 0 / 0.18); }
 	.modal h2 { font-size: 1rem; margin: 0 0 0.9rem; }
 	.modal label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.85rem; color: #666; margin-bottom: 0.6rem; }
 	.modal input { padding: 0.45rem; border: 1px solid #ccc; border-radius: 4px; }
 	.modal input:focus { outline: none; border-color: #1677ff; }
 	.modal .actions { display: flex; gap: 0.5rem; justify-content: flex-end; margin-top: 0.8rem; }
-	button { padding: 0.4rem 0.8rem; border: 1px solid #ccc; border-radius: 4px; background: #f5f5f5; cursor: pointer; }
-	button.primary { background: #1677ff; border-color: #1677ff; color: #fff; }
-	table { border-collapse: separate; border-spacing: 0; width: 100%; }
+	.hint { font-size: 0.8rem; color: #999; margin: 0 0 0.8rem; }
+	.col-row { display: flex; align-items: center; gap: 0.4rem; padding: 0.35rem 0; border-bottom: 1px solid #f0f0f0; }
+	.col-row .cb { display: flex; align-items: center; gap: 0.4rem; font-size: 0.85rem; color: #333; margin: 0; flex-direction: row; }
+	.col-row .cb input { padding: 0; }
+	.col-row .sp { flex: 1; }
+	.col-row button { padding: 0.15rem 0.5rem; border: 1px solid #d9d9d9; border-radius: 4px; background: #fff; cursor: pointer; }
+	.col-row button:disabled { color: #ccc; cursor: default; }
 	.table-card { background: #fff; border-radius: 8px; box-shadow: 0 1px 4px rgb(0 0 0 / 0.06); overflow-x: auto; }
 	th { background: #f5f7fa; color: #666; font-size: 0.85rem; font-weight: 600; text-align: left; padding: 0.65rem 0.9rem; white-space: nowrap; }
 	.gear-th { width: 44px; }
@@ -237,6 +312,7 @@
 	tbody tr:last-child td { border-bottom: none; }
 	tbody tr:nth-child(even) td { background: #fafafa; }
 	tbody tr:hover td { background: #f0f7ff; }
+	.gear-td { border-bottom: 1px solid #f0f0f0; }
 	.ops { white-space: nowrap; }
 	.ops button { padding: 0.25rem 0.7rem; font-size: 0.85rem; background: #fff; border: 1px solid #d9d9d9; border-radius: 4px; color: #1677ff; cursor: pointer; }
 	.ops button.danger { color: #c0392b; }
@@ -244,6 +320,12 @@
 	.tag { padding: 0.1rem 0.5rem; border-radius: 3px; background: #f0f0f0; font-size: 0.8rem; }
 	.tag.system { background: #e6f4ff; color: #1677ff; }
 	.muted { color: #999; font-size: 0.85rem; }
+	.pager { display: flex; gap: 0.6rem; align-items: center; justify-content: flex-end; margin-top: 0.8rem; }
+	.pager .ps { display: flex; align-items: center; gap: 0.4rem; font-size: 0.85rem; color: #666; margin-right: auto; }
+	.pager .ps select { padding: 0.25rem 0.4rem; border: 1px solid #d9d9d9; border-radius: 4px; }
+	.pager button { padding: 0.3rem 0.8rem; border: 1px solid #d9d9d9; border-radius: 4px; background: #fff; cursor: pointer; }
+	.pager button:disabled { color: #bbb; cursor: default; }
+	.pager .total, .pager .info { font-size: 0.85rem; color: #666; }
 	.error { color: #c0392b; }
 	.toast {
 		position: fixed;
