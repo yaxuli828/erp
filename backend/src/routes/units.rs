@@ -15,7 +15,7 @@ pub struct Unit {
     pub unit_type: String,
     pub base_rate: Option<f64>,
     pub source: String,
-    pub remark: String,
+    pub alias: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -30,7 +30,7 @@ pub struct UnitInput {
     #[serde(default)]
     pub unit_type: Option<String>,
     #[serde(default)]
-    pub remark: Option<String>,
+    pub alias: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -57,7 +57,7 @@ async fn list(
     let rows = match f.r#type.as_deref().filter(|t| !t.is_empty()) {
         Some(t) => {
             sqlx::query_as::<_, Unit>(
-                "SELECT id, name, unit_type, base_rate, source, remark FROM units
+                "SELECT id, name, unit_type, base_rate, source, alias FROM units
                  WHERE unit_type = ? ORDER BY id",
             )
             .bind(t)
@@ -66,7 +66,7 @@ async fn list(
         }
         None => {
             sqlx::query_as::<_, Unit>(
-                "SELECT id, name, unit_type, base_rate, source, remark FROM units ORDER BY id",
+                "SELECT id, name, unit_type, base_rate, source, alias FROM units ORDER BY id",
             )
             .fetch_all(&state.db)
             .await?
@@ -97,10 +97,10 @@ async fn create(
     }
 
     let id = sqlx::query(
-        "INSERT INTO units (name, unit_type, source, remark) VALUES (?, 'count', 'custom', ?)",
+        "INSERT INTO units (name, unit_type, source, alias) VALUES (?, 'count', 'custom', ?)",
     )
     .bind(&name)
-    .bind(p.remark.as_deref().unwrap_or(""))
+    .bind(p.alias.as_deref().unwrap_or(""))
     .execute(&state.db)
     .await?
     .last_insert_id() as i64;
@@ -124,9 +124,9 @@ async fn update(
         return Err(AppError::BadRequest("名称不能为空".into()));
     }
 
-    sqlx::query("UPDATE units SET name = ?, remark = ? WHERE id = ?")
+    sqlx::query("UPDATE units SET name = ?, alias = ? WHERE id = ?")
         .bind(&name)
-        .bind(p.remark.as_deref().unwrap_or(""))
+        .bind(p.alias.as_deref().unwrap_or(""))
         .bind(id)
         .execute(&state.db)
         .await?;
@@ -159,7 +159,7 @@ async fn convert(
     let qty = q.qty.unwrap_or(1.0);
 
     let from: Unit = sqlx::query_as::<_, Unit>(
-        "SELECT id, name, unit_type, base_rate, source, remark FROM units WHERE name = ?",
+        "SELECT id, name, unit_type, base_rate, source, alias FROM units WHERE name = ?",
     )
     .bind(&q.from)
     .fetch_optional(&state.db)
@@ -167,7 +167,7 @@ async fn convert(
     .ok_or_else(|| AppError::NotFound(format!("单位 {} 不存在", q.from)))?;
 
     let to: Unit = sqlx::query_as::<_, Unit>(
-        "SELECT id, name, unit_type, base_rate, source, remark FROM units WHERE name = ?",
+        "SELECT id, name, unit_type, base_rate, source, alias FROM units WHERE name = ?",
     )
     .bind(&q.to)
     .fetch_optional(&state.db)
@@ -188,7 +188,7 @@ async fn convert(
 
 async fn fetch_one(state: &AppState, id: i64) -> AppResult<Unit> {
     sqlx::query_as::<_, Unit>(
-        "SELECT id, name, unit_type, base_rate, source, remark FROM units WHERE id = ?",
+        "SELECT id, name, unit_type, base_rate, source, alias FROM units WHERE id = ?",
     )
     .bind(id)
     .fetch_optional(&state.db)

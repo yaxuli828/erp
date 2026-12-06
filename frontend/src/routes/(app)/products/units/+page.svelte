@@ -9,7 +9,7 @@
 	let showForm = $state(false);
 	let editId = $state(0);
 	let saving = $state(false);
-	let form = $state({ name: '', remark: '' });
+	let form = $state({ name: '', alias: '' });
 
 	// 换算器
 	let convFrom = $state('kg');
@@ -29,13 +29,13 @@
 
 	function startCreate() {
 		editId = 0;
-		form = { name: '', remark: '' };
+		form = { name: '', alias: '' };
 		showForm = true;
 	}
 
 	function startEdit(u) {
 		editId = u.id;
-		form = { name: u.name, remark: u.remark };
+		form = { name: u.name, alias: u.alias };
 		showForm = true;
 	}
 
@@ -117,7 +117,7 @@
 	<form class="card" onsubmit={(e) => { e.preventDefault(); save(); }}>
 		<h2>{editId ? `编辑计数单位 #${editId}` : '新增计数单位'}</h2>
 		<label>名称 *<input bind:value={form.name} required /></label>
-		<label>备注<input bind:value={form.remark} /></label>
+		<label>别名<input bind:value={form.alias} /></label>
 		<div class="actions">
 			<button type="button" onclick={() => (showForm = false)}>取消</button>
 			<button type="submit" class="primary" disabled={saving}>{saving ? '保存中…' : '保存'}</button>
@@ -127,19 +127,18 @@
 
 <table>
 	<thead>
-		<tr><th>名称</th><th>类型</th><th>换算率（基准 g）</th><th>来源</th><th>备注</th><th></th></tr>
+		<tr><th>名称</th><th>类型</th><th>来源</th><th>别名</th><th></th></tr>
 	</thead>
 	<tbody>
 		{#each list as u (u.id)}
 			<tr>
 				<td>{u.name}</td>
 				<td>{u.unit_type === 'weight' ? '计重' : '计数'}</td>
-				<td>{u.unit_type === 'weight' ? u.base_rate : '-'}</td>
 				<td>
 					{#if u.source === 'system'}<span class="tag system">系统内置</span>
-					{:else}<span class="tag">自定义</span>{/if}
+					{:else}<span class="tag">手动建立</span>{/if}
 				</td>
-				<td>{u.remark || '-'}</td>
+				<td>{u.alias || '-'}</td>
 				<td class="ops">
 					{#if u.source === 'system'}
 						<span class="muted">不可修改</span>
