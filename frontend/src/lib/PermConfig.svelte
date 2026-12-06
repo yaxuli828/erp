@@ -1,7 +1,7 @@
 <script>
 	// 权限配置组件：左侧菜单树（一级/二级可选），右侧菜单/按钮/数据三块；
 	// 每个权限点三态：有权 / 无权 / 禁止（多角色合并时禁止优先）
-	let { perms, states = $bindable({}) } = $props();
+	let { perms, states = $bindable({}), disabled = false } = $props();
 
 	const menuPerms = $derived(perms.filter((p) => p.type === 'menu'));
 	const roots = $derived(menuPerms.filter((p) => !p.parent_code));
@@ -48,15 +48,15 @@
 	<div class="perm-row">
 		<span class="perm-name">{p.name}</span>
 		<label class="radio">
-			<input type="radio" name={"a-" + p.code} checked={st(p.code) === 'allow'} onchange={() => setState(p.code, 'allow')} />
+			<input type="radio" name={"a-" + p.code} checked={st(p.code) === 'allow'} disabled={disabled} onchange={() => setState(p.code, 'allow')} />
 			有权
 		</label>
 		<label class="radio">
-			<input type="radio" name={"n-" + p.code} checked={st(p.code) === 'none'} onchange={() => setState(p.code, 'none')} />
+			<input type="radio" name={"n-" + p.code} checked={st(p.code) === 'none'} disabled={disabled} onchange={() => setState(p.code, 'none')} />
 			无权
 		</label>
 		<label class="radio">
-			<input type="radio" name={"d-" + p.code} checked={st(p.code) === 'deny'} onchange={() => setState(p.code, 'deny')} />
+			<input type="radio" name={"d-" + p.code} checked={st(p.code) === 'deny'} disabled={disabled} onchange={() => setState(p.code, 'deny')} />
 			禁止
 		</label>
 	</div>

@@ -35,8 +35,7 @@ CREATE TABLE IF NOT EXISTS role_permissions (
 
 -- 内置角色
 INSERT INTO roles (code, name, remark, is_system) VALUES
-    ('admin', '系统管理员', '拥有全部权限', 1),
-    ('operator', '操作员', '日常操作角色', 1);
+    ('admin', '系统管理员', '拥有全部权限', 1);
 
 -- 权限目录
 INSERT INTO permissions (code, type, name, parent_code, sort_order) VALUES
@@ -52,12 +51,6 @@ INSERT INTO permissions (code, type, name, parent_code, sort_order) VALUES
     ('btn:permission:delete', 'button', '删除用户/角色', 'menu:permission', 3),
     ('data:units:all',  'data', '单位数据-全部', 'menu:units', 1),
     ('data:units:own',  'data', '单位数据-仅本人', 'menu:units', 2);
-
--- operator 默认权限：看仪表盘/单位（仅本人数据），无按钮权限
-INSERT INTO role_permissions (role_id, permission_id)
-SELECT r.id, p.id FROM roles r, permissions p
-WHERE r.code = 'operator'
-  AND p.code IN ('menu:dashboard', 'menu:products', 'menu:units', 'data:units:own');
 
 -- 现有用户绑定 admin 角色
 INSERT INTO user_roles (user_id, role_id)

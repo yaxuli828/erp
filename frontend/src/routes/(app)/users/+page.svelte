@@ -23,6 +23,7 @@
 	let showPerm = $state(false);
 	let permRoleId = $state(0);
 	let permRoleName = $state('');
+	let permAdmin = $state(false);
 	let states = $state({});
 
 	let saving = $state(false);
@@ -167,6 +168,14 @@
 	async function openPerms(r) {
 		permRoleId = r.id;
 		permRoleName = r.name;
+		if (r.code === 'admin') {
+			// 超级管理员默认全部有权，不可配置
+			permAdmin = true;
+			states = Object.fromEntries(perms.map((x) => [x.code, 'allow']));
+			showPerm = true;
+			return;
+		}
+		permAdmin = false;
 		try {
 			states = await api(`/api/roles/${r.id}/permissions`);
 			showPerm = true;
@@ -343,10 +352,13 @@
 	<div class="overlay" onclick={() => (showPerm = false)}>
 		<div class="modal xwide" role="dialog" aria-modal="true" onclick={(e) => e.stopPropagation()}>
 			<h2>配置权限 - {permRoleName}</h2>
-			<PermConfig perms={perms} bind:states />
+			{#if permAdmin}<p class="muted" style="margin: -0.4rem 0 0.8rem;">超级管理员默认拥有全部权限，不可配置</p>{/if}
+			<PermConfig perms={perms} bind:states disabled={permAdmin} />
 			<div class="actions">
 				<button type="button" onclick={() => (showPerm = false)}>取消</button>
-				<button type="button" class="primary" disabled={saving} onclick={savePerms}>{saving ? '保存中…' : '保存'}</button>
+				{#if !permAdmin}
+					<button type="button" class="primary" disabled={saving} onclick={savePerms}>{saving ? '保存中…' : '保存'}</button>
+				{/if}
 			</div>
 		</div>
 	</div>
