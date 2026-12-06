@@ -125,5 +125,4 @@ macro_rules! meta_module {
     };
 }
 
-meta_module!(units, "units", "单位");
 meta_module!(categories, "categories", "分类");
