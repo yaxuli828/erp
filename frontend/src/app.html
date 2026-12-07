@@ -4,6 +4,16 @@
 		<meta charset="utf-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
 		<title>ERP</title>
+		<style>
+			/* 固定浅色主题：声明 color-scheme 防止浏览器深色模式接管默认背景 */
+			:root {
+				color-scheme: light;
+			}
+			html,
+			body {
+				background: #f0f2f5;
+			}
+		</style>
 		%sveltekit.head%
 	</head>
 	<body data-sveltekit-preload-data="hover">
