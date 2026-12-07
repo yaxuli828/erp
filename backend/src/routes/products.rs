@@ -300,7 +300,7 @@ async fn update(
         sqlx::query_as("SELECT product_type FROM products WHERE id = ?")
             .bind(id)
             .fetch_optional(&state.db)
-            .await?;
+        .await?;
     let (ty,) = cur.ok_or_else(|| AppError::NotFound("商品不存在".into()))?;
 
     let name = p.name.trim().to_string();
