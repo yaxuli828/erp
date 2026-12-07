@@ -278,12 +278,13 @@ async fn get_one(
         .fetch_optional(&state.db)
         .await?;
     let product = row.ok_or_else(|| AppError::NotFound("商品不存在".into()))?;
-    let barcodes = sqlx::query_as::<_, String>(
+    let barcode_rows = sqlx::query_as::<_, (String,)>(
         "SELECT barcode FROM product_barcodes WHERE product_id = ? ORDER BY is_primary DESC, id",
     )
     .bind(id)
     .fetch_all(&state.db)
     .await?;
+    let barcodes: Vec<String> = barcode_rows.into_iter().map(|(b,)| b).collect();
     Ok(Json(ProductDetail { product, barcodes }))
 }
 
