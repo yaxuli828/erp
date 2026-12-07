@@ -18,4 +18,8 @@ services:
       retries: 10
 
 volumes:
+  # 复用现有数据卷（容器实际挂载的是 erp-mysql-data，非 compose 默认生成的 erp_mysql-data）
+  # external：由外部管理，compose 不会创建/删除它，避免误删数据
   mysql-data:
+    external: true
+    name: erp-mysql-data
