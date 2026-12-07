@@ -35,7 +35,15 @@ MYSQL_HOST=<运行MySQL的容器IP> MYSQL_USER=root MYSQL_PASSWORD=root node api
 ```
 
 本对话工作区当前实例：容器内 `127.0.0.1:3306`（容器网络 IP `172.18.0.5`），库名 `erp`，账号 `root/root`。
-MariaDB 为手动拉起：`mariadbd --user=root --datadir=/workspace/mysql-data --socket=/run/mysqld/mysqld.sock --port=3306 --bind-address=0.0.0.0 &`，容器重启后需重新执行。
+**容器回收后恢复（推荐）**：运行一键脚本，缺什么补什么，幂等可重复执行：
+
+```bash
+sh /workspace/erp/dev/bootstrap.sh
+```
+
+它会：自动安装缺失的 MariaDB → 用工作区内 `mysql-data/` 数据目录启动（目录随工作区快照保留，数据不丢；目录真的没了才初始化并回放迁移）→ 补齐 dev/ frontend/ 依赖 → 后台拉起 API(8080) 与前端(5173)。
+
+MariaDB 单独手动拉起：`mariadbd --user=root --datadir=/workspace/mysql-data --socket=/run/mysqld/mysqld.sock --port=3306 --bind-address=0.0.0.0 &`。
 数据目录放在工作区内（`/workspace/mysql-data`，即工作区根下的 `mysql-data/`），随工作区快照保留，容器回收后数据不丢；
 若快照恢复后目录缺失，用 `mariadb-install-db --user=root --datadir=/workspace/mysql-data` 重建并回放 `backend/migrations/` 下全部迁移。
 
