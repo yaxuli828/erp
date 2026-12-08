@@ -160,7 +160,7 @@
 	/* 横向溢出滚动放在内层，保证齿轮按钮固定在卡片右上角、不随表格滚走 */
 	.table-scroll { overflow-x: auto; }
 	.with-gear thead th:last-child { padding-right: 2.4rem; }
-	.gear-btn { position: absolute; top: 0.55rem; right: 0.6rem; background: #f5f7fa; border: none; padding: 2px; cursor: pointer; color: #999; display: inline-flex; z-index: 2; }
+	.gear-btn { position: absolute; top: 0.55rem; right: 0.6rem; background: #f5f7fa; border: none; padding: 2px; cursor: pointer; color: #999; display: inline-flex; z-index: 5; }
 	.gear-btn:hover { color: #1677ff; }
 	table { border-collapse: separate; border-spacing: 0; width: 100%; }
 	th { background: #f5f7fa; color: #666; font-size: 0.85rem; font-weight: 600; text-align: left; padding: 0.65rem 0.9rem; white-space: nowrap; }
