@@ -25,6 +25,7 @@ pub struct Product {
     pub product_type: String,
     pub unit: String,
     pub spec: String,
+    pub brand: String,
     pub barcode: Option<String>,
     pub extra_count: i64,
     pub created_by: String,
@@ -34,7 +35,7 @@ pub struct Product {
 }
 
 const SELECT_ALL: &str = "SELECT p.id, p.code, p.name, p.category_id, c.name AS category_name, p.product_type,
-        p.unit, p.spec,
+        p.unit, p.spec, p.brand,
         (SELECT pb.barcode FROM product_barcodes pb WHERE pb.product_id = p.id AND pb.is_primary = 1 LIMIT 1) AS barcode,
         (SELECT COUNT(*) FROM product_barcodes pb WHERE pb.product_id = p.id AND pb.is_primary = 0) AS extra_count,
         p.created_by, p.updated_by,
@@ -63,6 +64,8 @@ pub struct ProductInput {
     pub unit: Option<String>,
     #[serde(default)]
     pub spec: Option<String>,
+    #[serde(default)]
+    pub brand: Option<String>,
     #[serde(default)]
     pub barcode: Option<String>,
     /// 附加条码列表
@@ -240,6 +243,7 @@ async fn create(
     }
 
     let spec = p.spec.as_deref().map(str::trim).unwrap_or("").to_string();
+    let brand = p.brand.as_deref().map(str::trim).unwrap_or("").to_string();
 
     let bc_list = normalize_barcodes(p.barcode.clone(), p.barcodes.clone())?;
     check_barcodes_unique(&state, &bc_list, 0).await?;
@@ -300,7 +304,7 @@ async fn create(
             )));
         }
         let res = sqlx::query(
-            "INSERT INTO products (code, name, category_id, product_type, unit, spec, created_by, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO products (code, name, category_id, product_type, unit, spec, brand, created_by, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&code)
         .bind(&name)
@@ -308,6 +312,7 @@ async fn create(
         .bind(ty)
         .bind(&unit)
         .bind(&spec)
+        .bind(&brand)
         .bind(&auth.username)
         .bind(&auth.username)
         .execute(&mut *tx)
@@ -396,6 +401,7 @@ async fn update(
     }
 
     let spec = p.spec.as_deref().map(str::trim).unwrap_or("").to_string();
+    let brand = p.brand.as_deref().map(str::trim).unwrap_or("").to_string();
 
     let bc_list = normalize_barcodes(p.barcode.clone(), p.barcodes.clone())?;
     check_barcodes_unique(&state, &bc_list, id).await?;
@@ -457,12 +463,13 @@ async fn update(
             return Err(AppError::NotFound("商品不存在".into()));
         }
         let res = sqlx::query(
-            "UPDATE products SET name = ?, category_id = ?, unit = ?, spec = ?, updated_by = ? WHERE id = ?",
+            "UPDATE products SET name = ?, category_id = ?, unit = ?, spec = ?, brand = ?, updated_by = ? WHERE id = ?",
         )
         .bind(&name)
         .bind(p.category_id)
         .bind(&unit)
         .bind(&spec)
+        .bind(&brand)
         .bind(&auth.username)
         .bind(id)
         .execute(&mut *tx)

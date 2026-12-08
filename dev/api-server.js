@@ -908,7 +908,7 @@ async function handle(req, res, url, body) {
 
 	// ---- 商品 ----
 	const PROD_SELECT = `SELECT p.id, p.code, p.name, p.category_id, c.name AS category_name, p.product_type,
-		p.unit, p.spec,
+		p.unit, p.spec, p.brand,
 		(SELECT pb.barcode FROM product_barcodes pb WHERE pb.product_id = p.id AND pb.is_primary = 1 LIMIT 1) AS barcode,
 		(SELECT COUNT(*) FROM product_barcodes pb WHERE pb.product_id = p.id AND pb.is_primary = 0) AS extra_count,
 		p.created_by, p.updated_by,
@@ -1033,8 +1033,8 @@ async function handle(req, res, url, body) {
 				throw new ApiError(400, `单位「${unit}」是${u[0].unit_type === 'weight' ? '计重' : '计数'}单位，与商品类型不匹配`);
 			}
 			const [ins] = await conn.query(
-				'INSERT INTO products (code, name, category_id, product_type, unit, spec, created_by, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-				[code, name, cid, type, unit, String(body.spec ?? '').trim(), auth.username, auth.username]
+				'INSERT INTO products (code, name, category_id, product_type, unit, spec, brand, created_by, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+				[code, name, cid, type, unit, String(body.spec ?? '').trim(), String(body.brand ?? '').trim(), auth.username, auth.username]
 			).catch((e) => {
 				// 同分类同名唯一键兜底：并发竞态时映射为 400
 				if (e.code === 'ER_DUP_ENTRY') throw new ApiError(400, `该分类下已存在同名商品「${name}」`);
@@ -1127,8 +1127,8 @@ async function handle(req, res, url, body) {
 				}
 				// 商品自身行锁兼作并发删除兜底：影响 0 行时不能返回 200 空体（Rust 为 404）
 				const [upd] = await conn.query(
-					'UPDATE products SET name = ?, category_id = ?, unit = ?, spec = ?, updated_by = ? WHERE id = ?',
-					[name, cid, unit, String(body.spec ?? '').trim(), auth.username, id]
+					'UPDATE products SET name = ?, category_id = ?, unit = ?, spec = ?, brand = ?, updated_by = ? WHERE id = ?',
+					[name, cid, unit, String(body.spec ?? '').trim(), String(body.brand ?? '').trim(), auth.username, id]
 				).catch((e) => {
 					// 同分类同名唯一键兜底：并发竞态时映射为 400
 					if (e.code === 'ER_DUP_ENTRY') throw new ApiError(400, `该分类下已存在同名商品「${name}」`);

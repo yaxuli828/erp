@@ -27,14 +27,14 @@
 	// 弹窗：新增计重 / 计数商品
 	let showAdd = $state(false);
 	let addType = $state('count');
-	let addForm = $state({ name: '', category_id: 0, unit: '', spec: '', barcode: '', extras: [] });
+	let addForm = $state({ name: '', category_id: 0, unit: '', spec: '', brand: '', barcode: '', extras: [] });
 	let units = $state([]);
 	let unitsOk = $state(false);
 
 	// 弹窗：编辑商品
 	let showEdit = $state(false);
 	let editProd = $state(null);
-	let editForm = $state({ name: '', category_id: 0, unit: '', spec: '', barcode: '', extras: [] });
+	let editForm = $state({ name: '', category_id: 0, unit: '', spec: '', brand: '', barcode: '', extras: [] });
 	let editSaving = $state(false);
 
 	const unitItems = $derived(
@@ -111,7 +111,7 @@
 		addType = type;
 		// 左侧树当前选中的一/二级分类不可挂商品：仅当选中项是三级分类时才预填
 		const sel = cats.find((c) => c.id === selectedId);
-		addForm = { name: '', category_id: sel && sel.level === 3 ? selectedId : 0, unit: '', spec: '', barcode: '', extras: [] };
+		addForm = { name: '', category_id: sel && sel.level === 3 ? selectedId : 0, unit: '', spec: '', brand: '', barcode: '', extras: [] };
 		showAdd = true;
 		// 单位下拉需要单位数据；无 menu:units 权限时降级为手输
 		loadUnits();
@@ -134,6 +134,7 @@
 				category_id: prod.category_id,
 				unit: prod.unit || '',
 				spec: prod.spec || '',
+				brand: prod.brand || '',
 				barcode: bcs[0] || '',
 				extras: bcs.slice(1)
 			};
@@ -187,6 +188,7 @@
 					product_type: editProd.product_type,
 					unit: editForm.unit,
 					spec: editForm.spec,
+					brand: editForm.brand,
 					barcode: editForm.barcode,
 					barcodes: editForm.extras.filter((s) => s.trim())
 				})
@@ -225,6 +227,7 @@
 					category_id: addForm.category_id,
 					unit: addForm.unit,
 					spec: addForm.spec,
+					brand: addForm.brand,
 					barcode: addForm.barcode,
 					barcodes: addForm.extras.filter((s) => s.trim()),
 					product_type: addType
@@ -416,6 +419,7 @@
 						{/if}
 					</label>
 					<label>规格<input bind:value={editForm.spec} /></label>
+					<label>品牌<input bind:value={editForm.brand} placeholder="可留空" /></label>
 					<label>主条码<input bind:value={editForm.barcode} placeholder="可留空" /></label>
 					<div class="bc-group">
 						<span class="bc-title">附加条码</span>
@@ -459,6 +463,7 @@
 					{/if}
 				</label>
 				<label>规格<input bind:value={addForm.spec} /></label>
+				<label>品牌<input bind:value={addForm.brand} placeholder="可留空" /></label>
 				<label>主条码<input bind:value={addForm.barcode} placeholder="可留空" /></label>
 				<div class="bc-group">
 					<span class="bc-title">附加条码</span>
