@@ -281,10 +281,10 @@
 			.map((u) => ({ value: u.name, label: u.name }));
 	}
 
-	// 计重首级净重实时预览 = 毛重 - 皮重（与后端口径一致，保存时后端重算落库）
+	// 计重首级净重实时预览 = 毛重 - 皮重（皮重留空按 0 处理；与后端口径一致，保存时后端重算落库）
 	function convNet(row) {
 		const g = parseFloat(row.gross);
-		const t = parseFloat(row.tare);
+		const t = row.tare.trim() === '' ? 0 : parseFloat(row.tare);
 		return Number.isFinite(g) && Number.isFinite(t) && g > t ? String(g - t) : '';
 	}
 
@@ -300,9 +300,10 @@
 			names.push(r.to_unit.trim());
 			if (isWeight && i === 0) {
 				const g = parseFloat(r.gross);
-				const t = parseFloat(r.tare);
+				// 皮重留空 = 0（净重即毛重）；填了则须为不小于 0 的数值
+				const t = r.tare.trim() === '' ? 0 : parseFloat(r.tare);
 				if (!(g > 0)) return '毛重须大于 0';
-				if (!(t > 0)) return '皮重须大于 0';
+				if (!Number.isFinite(t) || t < 0) return '皮重须为不小于 0 的数值';
 				if (!(g > t)) return '毛重须大于皮重';
 			} else if (!(parseFloat(r.qty) > 0)) {
 				return `第 ${i + 1} 级转换的数量须大于 0`;
@@ -317,7 +318,7 @@
 		if (!form.multi_unit) return [];
 		return form.convRows.map((r, i) =>
 			isWeight && i === 0
-				? { to_unit: r.to_unit.trim(), gross_weight: parseFloat(r.gross), tare_weight: parseFloat(r.tare) }
+				? { to_unit: r.to_unit.trim(), gross_weight: parseFloat(r.gross), tare_weight: r.tare.trim() === '' ? 0 : parseFloat(r.tare) }
 				: { to_unit: r.to_unit.trim(), qty: parseFloat(r.qty) }
 		);
 	}

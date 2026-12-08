@@ -976,9 +976,10 @@ async function handle(req, res, url, body) {
 				if (fromType !== 'weight') throw new ApiError(400, '计重商品的基本单位须为计重单位');
 				if (toType === 'weight') throw new ApiError(400, '计重单位之间已有内置换算比例，无需建立计重到计重的转换');
 				gross = Number(u.gross_weight);
-				tare = Number(u.tare_weight);
+				// 皮重可留空（缺省 0，净重即毛重；与 Rust unwrap_or(0.0) 同口径）
+				tare = u.tare_weight == null ? 0 : Number(u.tare_weight);
 				if (!(gross > 0)) throw new ApiError(400, '毛重须大于 0');
-				if (!(tare > 0)) throw new ApiError(400, '皮重须大于 0');
+				if (!(tare >= 0)) throw new ApiError(400, '皮重须为不小于 0 的数值');
 				if (!(gross > tare)) throw new ApiError(400, '毛重须大于皮重');
 				net = gross - tare;
 			} else {

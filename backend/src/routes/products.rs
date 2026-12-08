@@ -183,8 +183,9 @@ async fn validate_unit_chain(
             if !(gross > 0.0) {
                 return Err(AppError::BadRequest("毛重须大于 0".into()));
             }
-            if !(tare > 0.0) {
-                return Err(AppError::BadRequest("皮重须大于 0".into()));
+            // 皮重可留空（缺省 0，净重即毛重）；填了则须为不小于 0 的数值
+            if !(tare >= 0.0) {
+                return Err(AppError::BadRequest("皮重须为不小于 0 的数值".into()));
             }
             if !(gross > tare) {
                 return Err(AppError::BadRequest("毛重须大于皮重".into()));

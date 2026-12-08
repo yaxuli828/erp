@@ -195,7 +195,7 @@ batch_templates ──< batch_template_attrs（属性清单，同模版内属性
 
 一行 = 一级转换：`1 个 to_unit = qty 个 from_unit`。首级 `from_unit` 恒为商品基本单位，后续级 from = 上一级 to（应用层校验链式连续与单位不重复）。
 
-- 计重商品首级为 **计重→计数**：`gross_weight`/`tare_weight` 必填（>0 且毛>皮），`net_weight = 毛重 - 皮重` 应用层计算冗余存储，`qty` 存 0；后续级 计数→计数（`qty > 0`）。
+- 计重商品首级为 **计重→计数**：`gross_weight` 必填（>0）；`tare_weight` 可留空（缺省 0，须 ≥0 且毛>皮），`net_weight = 毛重 - 皮重` 应用层计算冗余存储，`qty` 存 0；后续级 计数→计数（`qty > 0`）。
 - 计数商品各级均为 计数→计数（`qty > 0`）。
 - **不允许 计重→计重**：units 内置 base_rate 比例，`/api/units/convert` 已覆盖两两换算。
 - FK：`product_id`→products CASCADE；`from_unit`/`to_unit`→units(name) RESTRICT（被链引用的单位不可删，与 products.unit 占用防护同口径）。`uq_pu_product_sort (product_id, sort_order)`。
