@@ -551,20 +551,19 @@
 						<label>所属分类 *
 							<CategoryTreeSelect cats={tree} bind:value={editForm.category_id} placeholder="选择分类（仅三级可选）" />
 						</label>
-						<!-- 基本单位与多单位开关同格：开关与「基本单位 *」标签同行右对齐，输入框占满下方 -->
+						<!-- 基本单位标签与其余字段对齐（沿用 .modal label 样式）；开关绝对定位到标签行右端，不占文档流 -->
 						<div class="grid-cell">
-							<div class="unit-head">
-								<span class="unit-label">基本单位 *</span>
-								<label class="mu-switch">
-									<input type="checkbox" bind:checked={editForm.multi_unit} />
-									开启多单位
-								</label>
-							</div>
-							{#if unitsOk}
-								<Combobox items={editUnitItems} bind:value={editForm.unit} placeholder="搜索并选择单位" />
-							{:else}
-								<input bind:value={editForm.unit} />
-							{/if}
+							<label class="unit-label">基本单位 *
+								{#if unitsOk}
+									<Combobox items={editUnitItems} bind:value={editForm.unit} placeholder="搜索并选择单位" />
+								{:else}
+									<input bind:value={editForm.unit} />
+								{/if}
+							</label>
+							<label class="mu-switch mu-float">
+								<input type="checkbox" bind:checked={editForm.multi_unit} />
+								开启多单位
+							</label>
 						</div>
 						<label>规格<input bind:value={editForm.spec} /></label>
 						<label>品牌<input bind:value={editForm.brand} placeholder="可留空" /></label>
@@ -606,20 +605,19 @@
 					<label>所属分类 *
 						<CategoryTreeSelect cats={tree} bind:value={addForm.category_id} placeholder="选择分类（仅三级可选）" />
 					</label>
-					<!-- 基本单位与多单位开关同格：开关与「基本单位 *」标签同行右对齐，输入框占满下方 -->
+					<!-- 基本单位标签与其余字段对齐（沿用 .modal label 样式）；开关绝对定位到标签行右端，不占文档流 -->
 					<div class="grid-cell">
-						<div class="unit-head">
-							<span class="unit-label">基本单位 *</span>
-							<label class="mu-switch">
-								<input type="checkbox" bind:checked={addForm.multi_unit} />
-								开启多单位
-							</label>
-						</div>
-						{#if unitsOk}
-							<Combobox items={unitItems} bind:value={addForm.unit} placeholder="搜索并选择单位" />
-						{:else}
-							<input bind:value={addForm.unit} placeholder={addType === 'weight' ? '如 kg（需为计重单位）' : '如 个（需为计数单位）'} />
-						{/if}
+						<label class="unit-label">基本单位 *
+							{#if unitsOk}
+								<Combobox items={unitItems} bind:value={addForm.unit} placeholder="搜索并选择单位" />
+							{:else}
+								<input bind:value={addForm.unit} placeholder={addType === 'weight' ? '如 kg（需为计重单位）' : '如 个（需为计数单位）'} />
+							{/if}
+						</label>
+						<label class="mu-switch mu-float">
+							<input type="checkbox" bind:checked={addForm.multi_unit} />
+							开启多单位
+						</label>
 					</div>
 					<label>规格<input bind:value={addForm.spec} /></label>
 					<label>品牌<input bind:value={addForm.brand} placeholder="可留空" /></label>
@@ -713,13 +711,10 @@
 	.ptype-label { font-size: 0.85rem; color: #666; }
 	/* 上半区字段：两列网格横排（名称|分类、基本单位|规格、品牌|主条码） */
 	.form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 1rem; }
-	/* 基本单位格：标签行（左标签 + 右对齐多单位开关），输入框占满下方 */
-	.grid-cell { display: flex; flex-direction: column; }
-	.unit-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.25rem; }
-	.unit-label { font-size: 0.85rem; color: #666; }
-	/* 开关在标签行内不需要额外下边距；输入框与其余字段输入框同间距 */
-	.unit-head .mu-switch { margin-bottom: 0; }
-	.grid-cell > :global(.cb), .grid-cell > input { margin-bottom: 0.6rem; }
+	/* 基本单位格：标签/输入框沿用 .modal label 统一样式（与名称/品牌对齐）；
+	   开关绝对定位浮在标签行右端，不占文档流、不挤压字段 */
+	.grid-cell { position: relative; }
+	.grid-cell .mu-float { position: absolute; top: 0; right: 0; margin-bottom: 0; }
 	.bc-group { display: flex; flex-direction: column; }
 	.bc-title { display: block; font-size: 0.85rem; color: #666; margin-bottom: 0.6rem; }
 	.bc-row { display: flex; gap: 0.5rem; align-items: center; margin-bottom: 0.6rem; }
