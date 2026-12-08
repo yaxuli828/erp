@@ -398,7 +398,8 @@
 							<span class="conv-field">皮重<input bind:value={row.tare} placeholder="0" /></span>
 							<span class="conv-net">净重 {convNet(row) || '-'}</span>
 						{:else}
-							<span class="conv-field">1 个目标单位 =<input bind:value={row.qty} placeholder="0" />个源单位</span>
+							<!-- 数量倍数文案直接用已选单位名：如「1 罐 = 4 包」，未选时回退通称 -->
+							<span class="conv-field">1 {row.to_unit || '目标单位'} =<input bind:value={row.qty} placeholder="0" />{i === 0 ? (form.unit || '源单位') : (form.convRows[i - 1].to_unit || '源单位')}</span>
 						{/if}
 					</div>
 				</div>
