@@ -385,7 +385,8 @@
 	.search-btn { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); background: none; border: none; padding: 2px; cursor: pointer; color: #999; display: flex; align-items: center; }
 	.search-btn:hover { color: #1677ff; }
 	.split { display: flex; gap: 1rem; align-items: stretch; height: calc(100vh - 210px); min-height: 360px; }
-	.left-card { width: 320px; flex-shrink: 0; padding: 0.8rem; display: flex; flex-direction: column; min-height: 0; }
+	/* 宽度按展开后的树内容自适应（含行尾操作按钮），多余空间留给右侧列表 */
+	.left-card { width: max-content; min-width: 210px; max-width: 45%; flex-shrink: 0; padding: 0.8rem; display: flex; flex-direction: column; min-height: 0; }
 	.left-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.5rem; }
 	.cb-title { font-size: 0.85rem; color: #333; font-weight: 600; }
 	.tree { flex: 1; overflow-y: auto; min-height: 0; }

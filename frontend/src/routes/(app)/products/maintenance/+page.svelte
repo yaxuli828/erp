@@ -504,7 +504,8 @@
 	.dd-menu button { display: block; width: 100%; text-align: left; padding: 0.45rem 0.9rem; border: none; background: none; border-radius: 0; color: #333; }
 	.dd-menu button:hover { background: #f2f6ff; color: #1677ff; }
 	.split { display: flex; gap: 1rem; align-items: stretch; height: calc(100vh - 210px); min-height: 360px; }
-	.left-card { width: 240px; flex-shrink: 0; padding: 0.8rem; display: flex; flex-direction: column; min-height: 0; }
+	/* 宽度按展开后的树内容自适应（刚好装下最宽一行为准），多余空间留给右侧列表 */
+	.left-card { width: max-content; min-width: 170px; max-width: 40%; flex-shrink: 0; padding: 0.8rem; display: flex; flex-direction: column; min-height: 0; }
 	.left-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.5rem; flex-shrink: 0; }
 	.cb-title { font-size: 0.85rem; color: #333; font-weight: 600; }
 	.tree { flex: 1; overflow-y: auto; min-height: 0; }
