@@ -36,8 +36,15 @@
 	let editForm = $state({ name: '', category_id: 0, unit: '', spec: '', barcode: '', extras: [] });
 	let editSaving = $state(false);
 
+	// 商品只能挂三级分类：弹窗的分类选择展示完整树状层级（缩进），一/二级灰色不可选
+	// 存量商品可能挂在非三级分类（历史数据）：编辑回显时需要其名称，故 disabled 项也提供 text
 	const catItems = $derived(
-		tree.map((c) => ({ value: c.id, label: '　'.repeat(c.level - 1) + c.name, text: c.name }))
+		tree.map((c) => ({
+			value: c.id,
+			label: '　'.repeat(c.level - 1) + c.name,
+			text: c.name,
+			disabled: c.level !== 3
+		}))
 	);
 	const unitItems = $derived(
 		units

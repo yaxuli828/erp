@@ -152,7 +152,11 @@ async fn list(
 
     let mut base = format!("{SELECT_ALL} WHERE 1 = 1");
     if qry.category_id.is_some() {
-        base.push_str(" AND p.category_id = ?");
+        // 分类过滤含后代：点一级/二级分类时列出其下所有层级挂载的商品
+        // （categories 最多三级，递归两层即覆盖全树）
+        base.push_str(
+            " AND (p.category_id = ? OR p.category_id IN (SELECT c2.id FROM categories c2 WHERE c2.parent_id = ?) OR p.category_id IN (SELECT c3.id FROM categories c3 WHERE c3.parent_id IN (SELECT c2b.id FROM categories c2b WHERE c2b.parent_id = ?)))",
+        );
     }
     let qtext = qry
         .q
@@ -169,7 +173,8 @@ async fn list(
         ($q:expr) => {{
             let mut q = $q;
             if let Some(cid) = qry.category_id {
-                q = q.bind(cid);
+                // 分类过滤参数绑定 3 次（自身 + 二级子树 + 三级子树）
+                q = q.bind(cid).bind(cid).bind(cid);
             }
             if let Some(t) = &qtext {
                 let like = format!("%{t}%");
@@ -256,12 +261,20 @@ async fn create(
         // 与"删除分类、单位改名/删除"（均锁被引用行）串行化，
         // 防止检查通过后被引用对象被并发修改/删除产生悬空引用
         let mut tx = state.db.begin().await?;
-        let cat: Option<(i64,)> = sqlx::query_as("SELECT id FROM categories WHERE id = ? FOR UPDATE")
+        let cat: Option<(i64,)> = sqlx::query_as("SELECT id FROM categories WHERE id = ? AND level = 3 FOR UPDATE")
             .bind(p.category_id)
             .fetch_optional(&mut *tx)
             .await?;
         if cat.is_none() {
-            return Err(AppError::NotFound("分类不存在".into()));
+            // 业务规则：商品只能挂三级分类；非三级返回 400 明确提示（不存在仍 404 语义由 400 覆盖可接受）
+            let exists: Option<(i64,)> = sqlx::query_as("SELECT level FROM categories WHERE id = ?")
+                .bind(p.category_id)
+                .fetch_optional(&mut *tx)
+                .await?;
+            return Err(match exists {
+                None => AppError::NotFound("分类不存在".into()),
+                Some(_) => AppError::BadRequest("商品只能挂在三级分类下".into()),
+            });
         }
         let dup: Option<(i64,)> =
             sqlx::query_as("SELECT id FROM products WHERE name = ? AND category_id = ?")
@@ -394,12 +407,19 @@ async fn update(
         // 锁序须与"删除分类/单位改名删除"一致：分类→单位→商品自身行。
         // 若先锁商品自身行，则当商品仍属被删分类/被改名单位时，
         // 与 T2 的「锁 C/U → 扫描 products」形成锁序反转死锁环
-        let cat: Option<(i64,)> = sqlx::query_as("SELECT id FROM categories WHERE id = ? FOR UPDATE")
+        let cat: Option<(i64,)> = sqlx::query_as("SELECT id FROM categories WHERE id = ? AND level = 3 FOR UPDATE")
             .bind(p.category_id)
             .fetch_optional(&mut *tx)
             .await?;
         if cat.is_none() {
-            return Err(AppError::NotFound("分类不存在".into()));
+            let exists: Option<(i64,)> = sqlx::query_as("SELECT level FROM categories WHERE id = ?")
+                .bind(p.category_id)
+                .fetch_optional(&mut *tx)
+                .await?;
+            return Err(match exists {
+                None => AppError::NotFound("分类不存在".into()),
+                Some(_) => AppError::BadRequest("商品只能挂在三级分类下".into()),
+            });
         }
         let dup: Option<(i64,)> = sqlx::query_as(
             "SELECT id FROM products WHERE name = ? AND category_id = ? AND id <> ?",

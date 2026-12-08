@@ -19,6 +19,7 @@
 | 单位 | `routes/units.rs` | 单位 CRUD、计重单位换算、导入 |
 | 分类 | `routes/categories.rs` | 三级分类树 CRUD、导入 |
 | 商品 | `routes/products.rs` | 商品 CRUD、一品多条码、自动编码 |
+| 批次模版 | `routes/batch_templates.rs` | 模版 CRUD、属性清单（含枚举候选值）维护、商品绑定 |
 
 ## 2. 核心类型
 
@@ -60,6 +61,7 @@ Router::new()
     .nest("/api/categories", categories::routes())
     .nest("/api/products",   products::routes())
     .nest("/api/units",      units::routes())
+    .nest("/api/batch-templates", batch_templates::routes())
     .nest("/api",            rbac::routes())   // /api/permissions、/api/roles...
     .with_state(state)
 ```
@@ -69,7 +71,7 @@ Router::new()
 `routes/mod.rs` 还提供三块共享基础设施：
 
 - `PageQuery::resolve()`：可选分页参数归一化（非法 `page_size` → 400，`page` 溢出钳制）。
-- `is_duplicate_key`（1062）/ `is_fk_violation`（1452）：把并发竞态下的唯一键/外键错误映射为 400。
+- `is_duplicate_key`（1062）/ `is_fk_violation`（1452）/ `is_deadlock`（1213/1205）：把并发竞态下的唯一键/外键/死锁错误映射为 400/可重试提示。**错误号判定经 `mysql_number()` 辅助：downcast 到 `MySqlDatabaseError` 用 `number()` 取真实错误号**——`DatabaseError::code()` 返回的是 SQLSTATE（唯一键为 `23000`），直接比对 `"1062"` 永不命中（该 bug 曾使三个函数全部失效，因先查后插掩盖未暴露，批次模版冒烟测试实测发现并修复）。
 - **`AdminLock`（管理员变更互斥锁）**：MySQL 命名锁 `GET_LOCK('erp_admin_change', 5)`。命名锁归属**数据库会话**，连接归还池时锁不会消失，因此**必须在临界区结束前显式 `release()`**（在取锁的同一连接上执行 `RELEASE_LOCK`），不能依赖 drop"自动释放"。标准用法：取锁后把临界区放进内层 async 块，块返回后无条件 `release()` 再回传结果——所有提前返回路径都不会泄漏锁。使用方：users 的 create/update（改角色时）/remove（**无条件**，"是否管理员"判定也在锁内）/import（含 admin 行时）。
 
 ## 4. RBAC 辅助函数（[rbac.rs](file:///Users/liyaxu/Documents/trae_projects/ERP/backend/src/routes/rbac.rs)）——全后端权限核心
@@ -138,11 +140,22 @@ Router::new()
 ### products（[routes/products.rs](file:///Users/liyaxu/Documents/trae_projects/ERP/backend/src/routes/products.rs)）
 
 - `list`：`?category_id=&q=`，q 对 name/spec/条码模糊搜索（LEFT JOIN categories 取分类名）；支持可选 `page`/`page_size` 分页。
-- `create`：按 `product_type`（weight/count）分别校验 `btn:maintenance:create_weight|create_count`；同分类下商品同名拒重；**单位必须存在且 `unit_type` 与商品类型一致**。分类/单位存在性检查与商品写入在**同一事务**内且被引用行 `FOR UPDATE`（分类行、单位行），与"删除分类、单位改名/删除"串行化，防止悬空引用。`update` 同样在事务内锁分类/单位行（`product_type` 为必填请求字段但更新时不改写该列），并**锁商品自身行**——并发编辑同一商品时串行化条码「全删重插」，避免交错产生多条 is_primary=1（该组合无唯一约束）；**锁序固定为 分类→单位→商品自身行**，与 units/categories 的「锁自身行→扫描 products」方向一致——若先锁商品自身行，会与"删除该商品所属分类/改名其单位"（T2 锁 C/U 后扫描 products 命中同一行）形成锁序反转死锁环（InnoDB 检出后 1213→500）。
+- `create`：按 `product_type`（weight/count）分别校验 `btn:maintenance:create_weight|create_count`；同分类下商品同名拒重；**单位必须存在且 `unit_type` 与商品类型一致**；**分类必须为三级分类**（`level = 3` 才通过，非三级 400「商品只能挂在三级分类下」，不存在仍 404；`create`/`update` 同校验）。分类/单位存在性检查与商品写入在**同一事务**内且被引用行 `FOR UPDATE`（分类行、单位行），与"删除分类、单位改名/删除"串行化，防止悬空引用。`update` 同样在事务内锁分类/单位行（`product_type` 为必填请求字段但更新时不改写该列），并**锁商品自身行**——并发编辑同一商品时串行化条码「全删重插」，避免交错产生多条 is_primary=1（该组合无唯一约束）；**锁序固定为 分类→单位→商品自身行**，与 units/categories 的「锁自身行→扫描 products」方向一致——若先锁商品自身行，会与"删除该商品所属分类/改名其单位"（T2 锁 C/U 后扫描 products 命中同一行）形成锁序反转死锁环（InnoDB 检出后 1213→500）。
 - 商品编码：`SP + 10 位递增序号`，经 `product_code_seq` 单行表 **`UPDATE ... LAST_INSERT_ID(n+1)` 行锁原子取号**（同一连接读取，避免并发下 MAX+1 重复）。
 - 多条码：`normalize_barcodes`（去空去重、无主条码时第一条升主）→ `check_barcodes_unique`（全局唯一）→ 存 `product_barcodes` 子表；`update` 采用「全删重插」策略。`create`/`update` 的商品与条码写入均在**同一事务**内，并发下唯一键冲突（1062）映射为 400「条码已被其他商品使用」。
 - `get_one`：返回 `ProductDetail`（商品 + 全部条码数组）。
 - `update`：商品类型不可改；`remove`：级联删条码。
+
+### batch_templates（[routes/batch_templates.rs](file:///Users/liyaxu/Documents/trae_projects/ERP/backend/src/routes/batch_templates.rs)）
+
+- `list`：要求 `menu:batch_template`；数据范围 `data:batch_template:all`→全部 / `own`→仅本人创建 / 都无→空列表（与 units 同口径，权限只查一次库）；`?q=` 名称模糊（先 trim 再判空，纯空格视为不过滤）；可选分页；行内含 `attr_count` / `bound_count` 便于列表展示。
+- `create`：要求 `btn:batch_template:create`；`{name, remark?, attrs[]}` 单事务写入模版 + 属性 + 候选值；重名先查后插 → 400「模版 X 已存在」，1062 兜底并发。
+- `get_one`：要求 `menu:batch_template`；返回基本信息 + 属性（含候选值，按 sort_order）+ 已绑定商品（product_id/name/code）。
+- `update`：要求 `btn:batch_template:update`；**锁模版自身行 `FOR UPDATE`** 后改名查重 + 属性**全量替换**（删除触发候选值级联删，再按入参顺序重写，sort_order=数组下标）；1062 兜底属性名/候选值重复。
+- `remove`：要求 `btn:batch_template:delete`；**删除保护**：事务内锁模版行 → COUNT 绑定数 >0 → 400「该模版已绑定 N 个商品，请先解除绑定」；否则删除（属性/候选值 FK CASCADE）。
+- `bound_products`（`GET /{id}/products`）：要求 `menu:batch_template`；绑定弹窗商品候选（q 对名称/编码/规格模糊 + 分页），`LEFT JOIN` 标记 `bound_template_id` 供前端禁用他绑商品。
+- `set_products`（`PUT /{id}/products`）：要求 `btn:batch_template:bind`；`{product_ids}` 全量设置绑定：入参非法 id（≤0）400、去重 → 事务内**锁模版行 → 商品按 id 升序 `FOR UPDATE`**（锁序对齐全库约定，防死锁环）→ 商品不存在 400 列出缺失 id → 已被**其他**模版占用 400 指明商品名 → 差集 DELETE/INSERT（`product_id UNIQUE` 兜底并发，1062→「商品 X 已绑定其他模版」，1452→「商品不存在」）。
+- **属性校验口径**（`validate_attrs`）：属性名非空 ≤64 字符、同模版内去重（**ci 排序规则 → 按小写归一查重**，否则撞 `uq_btattr_name` 变 500）；候选值非空 ≤64 字符、同属性内去重同 ci 口径；`enum` 至少 1 候选值；`default_value` ≤255 字符，`image/video` 类型传默认值 400、`enum` 默认值必须命中候选值；模版名 ≤64、备注 ≤255（均 trim 后判定，字符口径）。
 
 ## 6. 启动流程（[main.rs](file:///Users/liyaxu/Documents/trae_projects/ERP/backend/src/main.rs)）
 
@@ -170,6 +183,7 @@ Router::new()
 - **字段校验对齐**：`checkPasswordLen`（trim 后 6–72 **字节**）用于用户创建/导入/改密。**长度口径分两类（务必区分）**：① **VARCHAR 字段按字符计**——用户名/显示名 ≤64、单位 name/alias ≤64/≤255、角色 code/name ≤64、remark ≤255、分类 name ≤64，Rust 用 `chars().count()`、Node 用 `[...s].length`（码点，与 Rust 严格一致——`.length` 按 UTF-16 码元会把 emoji 等增补平面字符计 2 而误拒，第 28 轮修正）；utf8mb4 `VARCHAR(N)` 按**字符**计，N 字符最多 N×4 字节，故按字符判上限不会触发 1406；此前按字节判会误拒合法中文，如 22 个汉字 66 字节被拒而库可存 64 字符）；② **密码按字节计**——trim 后 ≥6、原始 ≤72 **字节**（`Buffer.byteLength` / Rust `str::len`），因 bcrypt 在 72 **字节**处截断（与 VARCHAR 无关，必须按字节）。`display_name` 缺省存**空串**（与 Rust 一致，非用户名）。用户更新与 units 创建/更新的 name/alias **先 trim 再校验并绑定落库 trim 后的值**；角色接口 name 非字符串（数字/对象等）400 拒绝，防类型强转绕过校验后 500。
 - **事务对齐**：units 改名/删除、roles 权限整体替换均在单连接事务内（units 还带 `FOR UPDATE` 行锁）；categories 创建/更新返回**完整 Category**（含 parent_name、审计字段与时间）；**register 的 INSERT users + 绑定 admin 角色在同一事务**（失败整体回滚，杜绝"用户已落库但角色绑定失败→孤儿管理员"），**token 在 COMMIT 前签发、loadUserInfo 在 COMMIT 后调用**——loadUserInfo 走连接池另取连接，事务未提交时读不到未提交 INSERT，放进事务内会恒 401；**register 密码口径与 Rust 同改**（trim 后 ≥6 字节、原始串 ≤72 字节）。users PUT 角色绑定 INSERT 有 1062/1452 → 400 映射（与 Rust/Rust create 一致）；units 回包时间统一 DATE_FORMAT ISO 格式（不再 `SELECT *` + dateStrings）；health 同样实际探库（SELECT 1 失败 503 degraded）；PUT roles/{id}/permissions 的 states 必填（缺失 400，防误清空全部权限），校验顺序与 Rust 一致（先编码后状态值）。
 - **products/categories 写端点 404 兜底对齐 Rust**：products update 与 **categories update** 的 `UPDATE ... WHERE id=?` 均检查 `affectedRows=0` → 404（并发删除兜底；categories 回查为空也 404，与 Rust `get_one` 口径一致——此前会返回 200 空体）。products create/update 的分类/单位存在性检查在**事务内 FOR UPDATE**（锁序 分类→单位→商品自身行，与 Rust 一致，防锁序反转死锁环）。**affectedRows 语义依赖 mysql2 默认 flags 已含 `FOUND_ROWS`**（UPDATE 返回匹配行数而非变更行数，"编辑未改动"不会误报 404）——切勿配置 `flags: ['-FOUND_ROWS']`：`-` 前缀是从默认集中剔除，会真正关闭该语义并引入误报（第十五轮曾犯此错，第十六轮纠正）。DELETE 不受 FOUND_ROWS 影响，users remove 的 404 判定语义不变。
+- **batch-templates 7 端点同样同步实现**（`validateBtTemplate`/`validateBtAttrs` 辅助，长度校验用码点 `[...s].length` 口径）：列表数据范围、删除保护 400、绑定差集与「商品已绑定其他模版」文案、属性名/候选值 ci 小写归一去重均与 Rust 一致；双端冒烟测试 18 项行为一致（仅 `is_required` 0/1 vs bool 属已知暂缓 L-4 家族）。
 - units 列表同样实现 `data:units:all/own` 数据范围与 `?type=` 筛选；units 创建同样只允许计数单位（唯一键冲突 → 400）；**units 改名/删除的占用检查与 source 判定同样用事务内 `FOR UPDATE` 重读的实时 `name`/`source`**（对齐 Rust，防事务外过期快照被并发改名绕过致悬空引用）；角色删除同样拒绝已分配用户的角色；删分类同样检查商品引用。
 - **500 不泄漏内部细节**：未映射错误只回 `{"error":"服务器内部错误"}`，详细信息仅进日志（与 Rust error.rs 一致）。
 - 敏感操作（改密码/删用户/用户导入）同样写 `audit_logs`。

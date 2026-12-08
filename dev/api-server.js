@@ -261,6 +261,101 @@ const UNIT_COLS = `id, name, unit_type, base_rate, source, alias, created_by, up
 	 DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%s') AS created_at,
 	 DATE_FORMAT(updated_at, '%Y-%m-%dT%H:%i:%s') AS updated_at`;
 
+// ---------- 批次属性模版（与 Rust 后端 routes/batch_templates.rs 逐字段对齐） ----------
+const BT_ATTR_TYPES = ['text', 'textarea', 'enum', 'image', 'video'];
+
+// 校验模版基本信息，返回 { name, remark }；
+// 长度按码点判定（对齐 Rust chars().count()，用 [...s].length——.length 按 UTF-16 码元会对增补平面字符多计）
+function validateBtTemplate(body) {
+	const name = String(body.name ?? '').trim();
+	if (!name) throw new ApiError(400, '模版名称不能为空');
+	if ([...name].length > 64) throw new ApiError(400, '模版名称最长 64 位');
+	const remark = String(body.remark ?? '').trim();
+	if ([...remark].length > 255) throw new ApiError(400, '备注最长 255 位');
+	return { name, remark };
+}
+
+// 校验并归一化属性清单（与 Rust validate_attrs 同序同文案）：
+// 名称非空/≤64/同模版内不重复（ci 口径小写归一）→ 类型合法 → 候选值（非空/≤64/不重复）→
+// enum 至少 1 个候选值 → 默认值（≤255；image/video 不支持；enum 必须命中候选值）
+function validateBtAttrs(rawAttrs) {
+	const attrs = Array.isArray(rawAttrs) ? rawAttrs : [];
+	const seen = new Set();
+	const out = [];
+	for (const a of attrs) {
+		const item = a && typeof a === 'object' ? a : {};
+		const name = String(item.name ?? '').trim();
+		if (!name) throw new ApiError(400, '属性名不能为空');
+		if ([...name].length > 64) throw new ApiError(400, '属性名最长 64 位');
+		// 库为 utf8mb4_unicode_ci（大小写不敏感），查重按小写归一，否则撞 uq_btattr_name
+		const key = name.toLowerCase();
+		if (seen.has(key)) throw new ApiError(400, `属性名「${name}」重复`);
+		seen.add(key);
+		const attrType = String(item.attr_type ?? '');
+		if (!BT_ATTR_TYPES.includes(attrType)) {
+			throw new ApiError(400, `属性类型无效：${attrType}（可选 text/textarea/enum/image/video）`);
+		}
+		const isRequired = Boolean(item.is_required);
+		const opts = [];
+		const optSeen = new Set();
+		for (const raw of Array.isArray(item.options) ? item.options : []) {
+			const v = String(raw ?? '').trim();
+			if (!v) throw new ApiError(400, '枚举候选值不能为空');
+			if ([...v].length > 64) throw new ApiError(400, '枚举候选值最长 64 位');
+			const okey = v.toLowerCase();
+			if (optSeen.has(okey)) throw new ApiError(400, `候选值「${v}」重复`);
+			optSeen.add(okey);
+			opts.push(v);
+		}
+		if (attrType === 'enum' && !opts.length) {
+			throw new ApiError(400, `枚举属性「${name}」至少需要一个候选值`);
+		}
+		let defaultValue = null;
+		const dvRaw = item.default_value == null ? '' : String(item.default_value).trim();
+		if (dvRaw) {
+			if ([...dvRaw].length > 255) throw new ApiError(400, '默认值最长 255 位');
+			if (attrType === 'image' || attrType === 'video') {
+				throw new ApiError(400, `属性「${name}」为图片/视频类型，不支持默认值`);
+			}
+			if (attrType === 'enum' && !opts.some((o) => o === dvRaw)) {
+				throw new ApiError(400, `属性「${name}」的默认值必须是候选值之一`);
+			}
+			defaultValue = dvRaw;
+		}
+		out.push({ name, attr_type: attrType, is_required: isRequired, default_value: defaultValue, options: opts });
+	}
+	return out;
+}
+
+// 写入属性与候选值（sort_order = 数组下标）；唯一键冲突兜底为 400（与 Rust insert_attrs 对齐）
+async function insertBtAttrs(conn, templateId, attrs) {
+	for (let i = 0; i < attrs.length; i++) {
+		const a = attrs[i];
+		let attrId;
+		try {
+			const [ins] = await conn.query(
+				'INSERT INTO batch_template_attrs (template_id, name, attr_type, is_required, default_value, sort_order) VALUES (?, ?, ?, ?, ?, ?)',
+				[templateId, a.name, a.attr_type, a.is_required ? 1 : 0, a.default_value, i]
+			);
+			attrId = ins.insertId;
+		} catch (e) {
+			if (e.code === 'ER_DUP_ENTRY') throw new ApiError(400, `属性名「${a.name}」重复`);
+			throw e;
+		}
+		for (let j = 0; j < a.options.length; j++) {
+			try {
+				await conn.query(
+					'INSERT INTO batch_template_attr_options (attr_id, option_value, sort_order) VALUES (?, ?, ?)',
+					[attrId, a.options[j], j]
+				);
+			} catch (e) {
+				if (e.code === 'ER_DUP_ENTRY') throw new ApiError(400, `候选值「${a.options[j]}」重复`);
+				throw e;
+			}
+		}
+	}
+}
+
 // ---------- 路由 ----------
 async function handle(req, res, url, body) {
 	const p = url.pathname;
@@ -856,8 +951,10 @@ async function handle(req, res, url, body) {
 		let sql = PROD_SELECT + ' WHERE 1 = 1';
 		const args = [];
 		if (cid) {
-			sql += ' AND p.category_id = ?';
-			args.push(cid);
+			// 分类过滤含后代：点一级/二级分类时列出其下所有层级挂载的商品（与 Rust 端一致，最多三级递归两层）
+			sql +=
+				' AND (p.category_id = ? OR p.category_id IN (SELECT c2.id FROM categories c2 WHERE c2.parent_id = ?) OR p.category_id IN (SELECT c3.id FROM categories c3 WHERE c3.parent_id IN (SELECT c2b.id FROM categories c2b WHERE c2b.parent_id = ?)))';
+			args.push(cid, cid, cid);
 		}
 		if (q) {
 			sql += ' AND (p.name LIKE ? OR p.spec LIKE ? OR EXISTS (SELECT 1 FROM product_barcodes pb WHERE pb.product_id = p.id AND pb.barcode LIKE ?))';
@@ -883,9 +980,13 @@ async function handle(req, res, url, body) {
 		if (!name) throw new ApiError(400, '商品名称不能为空');
 		const cid = Number(body.category_id);
 		if (!cid) throw new ApiError(400, '请选择分类');
-		const [cat] = await pool.query('SELECT id FROM categories WHERE id = ?', [cid]);
-		// 与 Rust 后端一致：分类不存在返回 404
-		if (!cat.length) throw new ApiError(404, '分类不存在');
+		const [cat] = await pool.query('SELECT id FROM categories WHERE id = ? AND level = 3', [cid]);
+		// 与 Rust 后端一致：分类不存在返回 404；存在但非三级分类返回 400（商品只能挂三级分类）
+		if (!cat.length) {
+			const [any] = await pool.query('SELECT id FROM categories WHERE id = ?', [cid]);
+			if (!any.length) throw new ApiError(404, '分类不存在');
+			throw new ApiError(400, '商品只能挂在三级分类下');
+		}
 		const [dup] = await pool.query('SELECT id FROM products WHERE name = ? AND category_id = ?', [name, cid]);
 		if (dup.length) throw new ApiError(400, `该分类下已存在同名商品「${name}」`);
 		const unit = String(body.unit ?? '').trim();
@@ -919,8 +1020,12 @@ async function handle(req, res, url, body) {
 		let insertId;
 		try {
 			await conn.beginTransaction();
-			const [cat] = await conn.query('SELECT id FROM categories WHERE id = ? FOR UPDATE', [cid]);
-			if (!cat.length) throw new ApiError(404, '分类不存在');
+			const [cat] = await conn.query('SELECT id FROM categories WHERE id = ? AND level = 3 FOR UPDATE', [cid]);
+			if (!cat.length) {
+				const [any] = await conn.query('SELECT id FROM categories WHERE id = ?', [cid]);
+				if (!any.length) throw new ApiError(404, '分类不存在');
+				throw new ApiError(400, '商品只能挂在三级分类下');
+			}
 			const [u] = await conn.query('SELECT unit_type FROM units WHERE name = ? FOR UPDATE', [unit]);
 			if (!u.length) throw new ApiError(400, `单位「${unit}」不存在，请先在单位维护中添加`);
 			const want = type === 'weight' ? 'weight' : 'count';
@@ -980,9 +1085,13 @@ async function handle(req, res, url, body) {
 			if (!name) throw new ApiError(400, '商品名称不能为空');
 			const cid = Number(body.category_id);
 			if (!cid) throw new ApiError(400, '请选择分类');
-			const [cat] = await pool.query('SELECT id FROM categories WHERE id = ?', [cid]);
-			// 与 Rust 后端一致：分类不存在返回 404
-			if (!cat.length) throw new ApiError(404, '分类不存在');
+			const [cat] = await pool.query('SELECT id FROM categories WHERE id = ? AND level = 3', [cid]);
+			// 与 Rust 后端一致：分类不存在返回 404；存在但非三级分类返回 400（商品只能挂三级分类）
+			if (!cat.length) {
+				const [any] = await pool.query('SELECT id FROM categories WHERE id = ?', [cid]);
+				if (!any.length) throw new ApiError(404, '分类不存在');
+				throw new ApiError(400, '商品只能挂在三级分类下');
+			}
 			const [dup] = await pool.query('SELECT id FROM products WHERE name = ? AND category_id = ? AND id <> ?', [name, cid, id]);
 			if (dup.length) throw new ApiError(400, `该分类下已存在同名商品「${name}」`);
 			const unit = String(body.unit ?? '').trim();
@@ -1003,8 +1112,12 @@ async function handle(req, res, url, body) {
 			const conn = await pool.getConnection();
 			try {
 				await conn.beginTransaction();
-				const [cat] = await conn.query('SELECT id FROM categories WHERE id = ? FOR UPDATE', [cid]);
-				if (!cat.length) throw new ApiError(404, '分类不存在');
+				const [cat] = await conn.query('SELECT id FROM categories WHERE id = ? AND level = 3 FOR UPDATE', [cid]);
+				if (!cat.length) {
+					const [any] = await conn.query('SELECT id FROM categories WHERE id = ?', [cid]);
+					if (!any.length) throw new ApiError(404, '分类不存在');
+					throw new ApiError(400, '商品只能挂在三级分类下');
+				}
 				const [dup] = await conn.query('SELECT id FROM products WHERE name = ? AND category_id = ? AND id <> ?', [name, cid, id]);
 				if (dup.length) throw new ApiError(400, `该分类下已存在同名商品「${name}」`);
 				const [u] = await conn.query('SELECT unit_type FROM units WHERE name = ? FOR UPDATE', [unit]);
@@ -1051,6 +1164,274 @@ async function handle(req, res, url, body) {
 			await pool.query('DELETE FROM product_barcodes WHERE product_id = ?', [id]);
 			await pool.query('DELETE FROM products WHERE id = ?', [id]);
 			return send(res, 204);
+		}
+	}
+
+	// ---- 批次属性模版 ----
+	if (p === '/api/batch-templates' && m === 'GET') {
+		const auth = await getAuth(req);
+		await requirePerm(auth, 'menu:batch_template');
+		// 与 Rust 后端一致：数据范围 all/own/none（is_admin 以库中实时角色为准）
+		const info = await loadUserInfo(auth.id);
+		const perms = info.permissions;
+		const scope = info.is_admin || perms.includes('data:batch_template:all') ? 'all'
+			: perms.includes('data:batch_template:own') ? 'own' : 'none';
+		if (scope === 'none') return send(res, 200, []);
+		const q = String(url.searchParams.get('q') || '').trim();
+		let sql = `SELECT t.id, t.name, t.remark,
+			 (SELECT COUNT(*) FROM batch_template_attrs a WHERE a.template_id = t.id) AS attr_count,
+			 (SELECT COUNT(*) FROM batch_product_templates b WHERE b.template_id = t.id) AS bound_count,
+			 t.created_by, t.updated_by,
+			 DATE_FORMAT(t.created_at, '%Y-%m-%dT%H:%i:%s') AS created_at,
+			 DATE_FORMAT(t.updated_at, '%Y-%m-%dT%H:%i:%s') AS updated_at
+		 FROM batch_templates t WHERE 1 = 1`;
+		const args = [];
+		if (q) {
+			sql += ' AND t.name LIKE ?';
+			args.push(`%${q}%`);
+		}
+		if (scope === 'own') {
+			sql += ' AND t.created_by = ?';
+			args.push(auth.username);
+		}
+		sql += ' ORDER BY t.id';
+		const paging = parsePaging(url);
+		if (paging) {
+			const [[{ n }]] = await pool.query(`SELECT COUNT(*) AS n FROM (${sql}) AS x`, args);
+			const [rows] = await pool.query(`${sql} LIMIT ? OFFSET ?`, [...args, paging.page_size, (paging.page - 1) * paging.page_size]);
+			return send(res, 200, { items: rows, total: n, ...paging });
+		}
+		const [rows] = await pool.query(sql, args);
+		return send(res, 200, rows);
+	}
+	if (p === '/api/batch-templates' && m === 'POST') {
+		const auth = await getAuth(req);
+		await requirePerm(auth, 'btn:batch_template:create');
+		const { name, remark } = validateBtTemplate(body);
+		const attrs = validateBtAttrs(body.attrs);
+		// 与 Rust 一致：模版+属性+候选值单事务写入
+		const conn = await pool.getConnection();
+		let templateId;
+		try {
+			await conn.beginTransaction();
+			// 先查后插（与 units 同模式）：常规重名走 400，ER_DUP_ENTRY 仅兜底并发竞态
+			const [dup] = await conn.query('SELECT id FROM batch_templates WHERE name = ? LIMIT 1', [name]);
+			if (dup.length) throw new ApiError(400, `模版 ${name} 已存在`);
+			const [ins] = await conn.query(
+				'INSERT INTO batch_templates (name, remark, created_by, updated_by) VALUES (?, ?, ?, ?)',
+				[name, remark, auth.username, auth.username]
+			).catch((e) => {
+				if (e.code === 'ER_DUP_ENTRY') throw new ApiError(400, `模版 ${name} 已存在`);
+				throw e;
+			});
+			templateId = ins.insertId;
+			await insertBtAttrs(conn, templateId, attrs);
+			await conn.commit();
+		} catch (e) {
+			await conn.rollback();
+			throw e;
+		} finally {
+			conn.release();
+		}
+		return send(res, 200, { id: templateId });
+	}
+	mm = p.match(/^\/api\/batch-templates\/(\d+)$/);
+	if (mm) {
+		const id = Number(mm[1]);
+		const auth = await getAuth(req);
+		await requirePerm(auth, 'menu:batch_template');
+		const [tpl] = await pool.query(
+			`SELECT name, remark, created_by, updated_by,
+			 DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%s') AS created_at,
+			 DATE_FORMAT(updated_at, '%Y-%m-%dT%H:%i:%s') AS updated_at
+			 FROM batch_templates WHERE id = ?`,
+			[id]
+		);
+		if (!tpl.length) throw new ApiError(404, '模版不存在');
+		if (m === 'GET') {
+			const [attrRows] = await pool.query(
+				'SELECT id, name, attr_type, is_required, default_value, sort_order FROM batch_template_attrs WHERE template_id = ? ORDER BY sort_order, id',
+				[id]
+			);
+			const attrs = [];
+			for (const r of attrRows) {
+				const [opts] = await pool.query(
+					'SELECT option_value, sort_order FROM batch_template_attr_options WHERE attr_id = ? ORDER BY sort_order, id',
+					[r.id]
+				);
+				attrs.push({ ...r, options: opts.map((o) => o.option_value) });
+			}
+			const [bound] = await pool.query(
+				'SELECT b.product_id, p.name, p.code FROM batch_product_templates b JOIN products p ON p.id = b.product_id WHERE b.template_id = ? ORDER BY b.id',
+				[id]
+			);
+			const t = tpl[0];
+			return send(res, 200, {
+				id,
+				name: t.name,
+				remark: t.remark,
+				created_by: t.created_by,
+				updated_by: t.updated_by,
+				created_at: t.created_at,
+				updated_at: t.updated_at,
+				attrs,
+				bound_products: bound.map((b) => ({ product_id: b.product_id, name: b.name, code: b.code })),
+			});
+		}
+		if (m === 'PUT') {
+			await requirePerm(auth, 'btn:batch_template:update');
+			const { name, remark } = validateBtTemplate(body);
+			const attrs = validateBtAttrs(body.attrs);
+			const conn = await pool.getConnection();
+			try {
+				await conn.beginTransaction();
+				// 锁模版自身行：与并发更新/删除/绑定串行化（与 Rust 一致）
+				const [locked] = await conn.query('SELECT id FROM batch_templates WHERE id = ? FOR UPDATE', [id]);
+				if (!locked.length) throw new ApiError(404, '模版不存在');
+				const [dup] = await conn.query('SELECT id FROM batch_templates WHERE name = ? AND id <> ? LIMIT 1', [name, id]);
+				if (dup.length) throw new ApiError(400, `模版 ${name} 已存在`);
+				await conn.query(
+					'UPDATE batch_templates SET name = ?, remark = ?, updated_by = ? WHERE id = ?',
+					[name, remark, auth.username, id]
+				).catch((e) => {
+					if (e.code === 'ER_DUP_ENTRY') throw new ApiError(400, `模版 ${name} 已存在`);
+					throw e;
+				});
+				// 属性全量替换：删除触发候选值级联，再按入参顺序重写
+				await conn.query('DELETE FROM batch_template_attrs WHERE template_id = ?', [id]);
+				await insertBtAttrs(conn, id, attrs);
+				await conn.commit();
+			} catch (e) {
+				await conn.rollback();
+				throw e;
+			} finally {
+				conn.release();
+			}
+			return send(res, 200, { id });
+		}
+		if (m === 'DELETE') {
+			await requirePerm(auth, 'btn:batch_template:delete');
+			// 删除保护与 Rust 一致：事务内锁模版行后 COUNT 绑定，>0 则 400 禁止删除
+			const conn = await pool.getConnection();
+			try {
+				await conn.beginTransaction();
+				const [locked] = await conn.query('SELECT id FROM batch_templates WHERE id = ? FOR UPDATE', [id]);
+				if (!locked.length) throw new ApiError(404, '模版不存在');
+				const [[{ n }]] = await conn.query('SELECT COUNT(*) AS n FROM batch_product_templates WHERE template_id = ?', [id]);
+				if (n > 0) throw new ApiError(400, `该模版已绑定 ${n} 个商品，请先解除绑定`);
+				await conn.query('DELETE FROM batch_templates WHERE id = ?', [id]);
+				await conn.commit();
+			} catch (e) {
+				await conn.rollback();
+				throw e;
+			} finally {
+				conn.release();
+			}
+			return send(res, 204);
+		}
+	}
+	mm = p.match(/^\/api\/batch-templates\/(\d+)\/products$/);
+	if (mm) {
+		const id = Number(mm[1]);
+		const auth = await getAuth(req);
+		const [tpl] = await pool.query('SELECT id FROM batch_templates WHERE id = ?', [id]);
+		if (!tpl.length) throw new ApiError(404, '模版不存在');
+		if (m === 'GET') {
+			await requirePerm(auth, 'menu:batch_template');
+			const q = String(url.searchParams.get('q') || '').trim();
+			// 与 Rust 一致：名称/编码/规格 模糊；LEFT JOIN 标记 bound_template_id 供前端禁用他绑商品
+			let sql = 'SELECT p.id, p.code, p.name, p.unit, p.spec, b.template_id AS bound_template_id FROM products p LEFT JOIN batch_product_templates b ON b.product_id = p.id';
+			const args = [];
+			if (q) {
+				sql += ' WHERE (p.name LIKE ? OR p.code LIKE ? OR p.spec LIKE ?)';
+				args.push(`%${q}%`, `%${q}%`, `%${q}%`);
+			}
+			sql += ' ORDER BY p.id';
+			const paging = parsePaging(url);
+			if (paging) {
+				const [[{ n }]] = await pool.query(`SELECT COUNT(*) AS n FROM (${sql}) AS x`, args);
+				const [rows] = await pool.query(`${sql} LIMIT ? OFFSET ?`, [...args, paging.page_size, (paging.page - 1) * paging.page_size]);
+				return send(res, 200, { items: rows, total: n, ...paging });
+			}
+			const [rows] = await pool.query(sql, args);
+			return send(res, 200, rows);
+		}
+		if (m === 'PUT') {
+			await requirePerm(auth, 'btn:batch_template:bind');
+			// 与 Rust BindInput 对齐：product_ids 必填且为数组
+			if (!Array.isArray(body.product_ids)) throw new ApiError(400, 'product_ids 必填且必须为数组');
+			// 与 Rust 一致：id 必须为正整数；入参去重保持顺序
+			const wanted = [];
+			const seenIds = new Set();
+			for (const raw of body.product_ids) {
+				const pid = Number(raw);
+				if (!Number.isInteger(pid) || pid <= 0) throw new ApiError(400, 'product_ids 含非法 id');
+				if (!seenIds.has(pid)) {
+					seenIds.add(pid);
+					wanted.push(pid);
+				}
+			}
+			const conn = await pool.getConnection();
+			try {
+				await conn.beginTransaction();
+				// 锁模版自身行：与删除保护（锁模版行 COUNT 后删）及并发绑定串行化（与 Rust 一致）
+				const [locked] = await conn.query('SELECT id FROM batch_templates WHERE id = ? FOR UPDATE', [id]);
+				if (!locked.length) throw new ApiError(404, '模版不存在');
+				if (wanted.length) {
+					const ph = wanted.map(() => '?').join(',');
+					// 商品存在性按 id 升序 FOR UPDATE（全库锁序约定，防死锁环）
+					const [found] = await conn.query(`SELECT id, name FROM products WHERE id IN (${ph}) ORDER BY id FOR UPDATE`, wanted);
+					if (found.length !== wanted.length) {
+						const foundIds = new Set(found.map((r) => r.id));
+						const missing = wanted.filter((x) => !foundIds.has(x));
+						throw new ApiError(400, `商品不存在（id: ${missing.join(', ')}）`);
+					}
+					// 已被其他模版占用的商品 → 400 指明商品名（product_id UNIQUE 兜底并发窗口）
+					const [taken] = await conn.query(
+						`SELECT b.product_id, p.name, t.name AS tpl_name, b.template_id
+						 FROM batch_product_templates b
+						 JOIN products p ON p.id = b.product_id
+						 JOIN batch_templates t ON t.id = b.template_id
+						 WHERE b.product_id IN (${ph})`,
+						wanted
+					);
+					for (const r of taken) {
+						if (r.template_id !== id) {
+							throw new ApiError(400, `商品「${r.name}」已绑定模版「${r.tpl_name}」，请先解除绑定`);
+						}
+					}
+				}
+				// 差集：删除不在目标集合的现有绑定
+				if (!wanted.length) {
+					await conn.query('DELETE FROM batch_product_templates WHERE template_id = ?', [id]);
+				} else {
+					await conn.query(
+						`DELETE FROM batch_product_templates WHERE template_id = ? AND product_id NOT IN (${wanted.map(() => '?').join(',')})`,
+						[id, ...wanted]
+					);
+				}
+				// 差集：插入缺失的绑定——已绑定本模版的行先 INSERT IGNORE 跳过（全量保存时入参常含现有绑定，
+				// 直接 INSERT 会撞 product_id UNIQUE 误报"已绑定其他模版"）；仍冲突 = 并发窗口被其他模版抢占
+				for (const pid of wanted) {
+					await conn.query('INSERT IGNORE INTO batch_product_templates (template_id, product_id) VALUES (?, ?)', [id, pid]);
+					// IGNORE 吞掉冲突后检查是否真的插入成功；未插入 = 该商品已被其他模版绑定
+					const [ins] = await conn.query(
+						'SELECT COUNT(*) AS cnt FROM batch_product_templates WHERE template_id = ? AND product_id = ?',
+						[id, pid]
+					);
+					if (!ins[0].cnt) {
+						const [pr] = await pool.query('SELECT name FROM products WHERE id = ?', [pid]);
+						throw new ApiError(400, `商品「${pr.length ? pr[0].name : pid}」已绑定其他模版`);
+					}
+				}
+				await conn.commit();
+			} catch (e) {
+				await conn.rollback();
+				throw e;
+			} finally {
+				conn.release();
+			}
+			return send(res, 200, { id, bound: wanted.length });
 		}
 	}
 

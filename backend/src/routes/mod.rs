@@ -1,4 +1,5 @@
 mod auth;
+mod batch_templates;
 mod categories;
 mod health;
 mod products;
@@ -11,23 +12,33 @@ use crate::AppState;
 use axum::Router;
 use serde::Deserialize;
 
-/// 判断是否为 MySQL 唯一键冲突（错误码 1062）；各模块把并发下的先查后插竞态映射为 400
-pub fn is_duplicate_key(e: &sqlx::Error) -> bool {
-    matches!(e, sqlx::Error::Database(db) if db.code().as_deref() == Some("1062"))
+/// 从 sqlx::Error 中取出 MySQL 错误号（1062/1452/1213/1205 等）。
+/// 注意：DatabaseError::code() 返回的是 SQLSTATE（如唯一键冲突为 23000），不是错误号；
+/// 必须 downcast 到 MySqlDatabaseError 用 number() 比对（批次属性模版冒烟测试实测发现）。
+fn mysql_number(e: &sqlx::Error) -> Option<u16> {
+    match e {
+        sqlx::Error::Database(db) => db
+            .as_error()
+            .downcast_ref::<sqlx::mysql::MySqlDatabaseError>()
+            .map(|m| m.number()),
+        _ => None,
+    }
 }
 
-/// 判断是否为 MySQL 外键约束失败（错误码 1452）；把"引用对象被并发删除"映射为 400 而非 500
+/// 判断是否为 MySQL 唯一键冲突（错误号 1062）；各模块把并发下的先查后插竞态映射为 400
+pub fn is_duplicate_key(e: &sqlx::Error) -> bool {
+    mysql_number(e) == Some(1062)
+}
+
+/// 判断是否为 MySQL 外键约束失败（错误号 1452）；把"引用对象被并发删除"映射为 400 而非 500
 pub fn is_fk_violation(e: &sqlx::Error) -> bool {
-    matches!(e, sqlx::Error::Database(db) if db.code().as_deref() == Some("1452"))
+    mysql_number(e) == Some(1452)
 }
 
 /// 判断是否为 MySQL 死锁（1213）或锁等待超时（1205）：
 /// InnoDB 已自动回滚受害事务，数据无损；映射为"可重试"提示而非笼统的数据库 500
 pub fn is_deadlock(e: &sqlx::Error) -> bool {
-    matches!(
-        e,
-        sqlx::Error::Database(db) if matches!(db.code().as_deref(), Some("1213") | Some("1205"))
-    )
+    matches!(mysql_number(e), Some(1213) | Some(1205))
 }
 
 /// 管理员变更互斥锁的锁名
@@ -87,6 +98,7 @@ pub fn router(state: AppState) -> Router {
         .nest("/api/categories", categories::routes())
         .nest("/api/products", products::routes())
         .nest("/api/units", units::routes())
+        .nest("/api/batch-templates", batch_templates::routes())
         .nest("/api", rbac::routes())
         .with_state(state)
 }

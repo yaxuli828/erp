@@ -13,6 +13,7 @@
 		['/products/maintenance', 'menu:maintenance'],
 		['/products/units', 'menu:units'],
 		['/products/categories', 'menu:categories'],
+		['/products/batch-templates', 'menu:batch_template'],
 		['/users', 'menu:permission:users'],
 		['/roles', 'menu:permission:roles']
 	];
@@ -71,7 +72,7 @@
 		{#if session.can('menu:dashboard')}
 			<a href="/" class:active={page.url.pathname === '/'}>仪表盘</a>
 		{/if}
-		{#if session.can('menu:products') || session.can('menu:units') || session.can('menu:maintenance')}
+		{#if session.can('menu:products') || session.can('menu:units') || session.can('menu:maintenance') || session.can('menu:batch_template')}
 			<div class="menu" class:active={page.url.pathname.startsWith('/products')}>
 				<span>商品主数据</span>
 				<div class="dropdown">
@@ -83,6 +84,9 @@
 					{/if}
 					{#if session.can('menu:categories')}
 						<a href="/products/categories" class:active={page.url.pathname === '/products/categories'}>分类维护</a>
+					{/if}
+					{#if session.can('menu:batch_template')}
+						<a href="/products/batch-templates" class:active={page.url.pathname === '/products/batch-templates'}>批次模版</a>
 					{/if}
 				</div>
 			</div>

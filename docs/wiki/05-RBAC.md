@@ -47,7 +47,7 @@ flowchart TB
 | 前端菜单 | `(app)/+layout.svelte` | `session.can('menu:xxx')` 控制导航显隐 |
 | 前端按钮/列 | 各页面 + DataTable | 按钮 `session.can('btn:...')` 显隐；表格列 `perm` 字段过滤（`data:*:col:*`） |
 | 后端接口 | 各写 handler 首行 | `require_perm(&auth, &state.db, code)` → 无权限 403 `{"error":"缺少权限：<code>"}` |
-| 数据范围 | `units::list` | `units_scope()`：`data:units:all`→全部；`data:units:own`→`created_by=本人`；都无→空列表 |
+| 数据范围 | `units::list`、`batch_templates::list` | `units_scope()` / batch_templates 同口径：`data:<page>:all`→全部；`data:<page>:own`→`created_by=本人`；都无→空列表 |
 
 注意后端权限**每次请求实时查库**，权限配置保存后立即生效（无需重新登录，但前端已缓存的 perms 需刷新页面/重新登录才会更新）。
 

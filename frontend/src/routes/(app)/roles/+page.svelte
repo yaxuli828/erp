@@ -299,7 +299,7 @@
 {#if showRole}
 	<div class="overlay" onclick={closeRole} ondragover={(e) => e.preventDefault()} ondrop={(e) => e.preventDefault()}>
 		<div class="modal xwide" role="dialog" aria-modal="true" onclick={(e) => e.stopPropagation()}>
-			{#if toast}<div class="toast" role="alert">{toast}</div>{/if}>
+			{#if toast}<div class="toast" role="alert">{toast}</div>{/if}
 			<h2>{roleEditId ? '配置权限' : '新增角色'}</h2>
 			{#if roleEditId && !statesLoaded}<p class="warn">权限配置加载失败：保存时不会改动该角色的权限。请关闭后重试，或检查网络后重新打开。</p>{/if}
 			<form onsubmit={(e) => { e.preventDefault(); saveRole(); }}>
@@ -321,7 +321,7 @@
 {#if showPerm}
 	<div class="overlay" onclick={closePerm} ondragover={(e) => e.preventDefault()} ondrop={(e) => e.preventDefault()}>
 		<div class="modal xwide" role="dialog" aria-modal="true" onclick={(e) => e.stopPropagation()}>
-			{#if toast}<div class="toast" role="alert">{toast}</div>{/if}>
+			{#if toast}<div class="toast" role="alert">{toast}</div>{/if}
 			<h2>配置权限 - {permRoleName}</h2>
 			{#if permAdmin}<p class="muted" style="margin: -0.4rem 0 0.8rem;">超级管理员默认拥有全部权限，不可配置</p>{/if}
 			<PermConfig perms={perms} bind:states disabled={permAdmin} />

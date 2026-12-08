@@ -24,9 +24,11 @@ BASELINE="20261206000022_product_delete_perm.sql"
 [ $# -gt 0 ] || { echo "缺少 mysql 客户端命令"; exit 1; }
 RUNNER="$*"
 
-# SQL 一律走 stdin 喂给 mysql 客户端，避免嵌套引号问题
-run_sql() { printf '%s\n' "$1" | $RUNNER -N; }
-exec_file() { $RUNNER < "$1"; }
+# SQL 一律走 stdin 喂给 mysql 客户端，避免嵌套引号问题。
+# 强制 utf8mb4：客户端默认字符集不是 utf8mb4 时，迁移文件里的中文（如权限点名）
+# 会被按 latin1 解读后转码写入，产生双重编码乱码（批次模版权限点名曾因此损坏）
+run_sql() { printf '%s\n' "$1" | $RUNNER --default-character-set=utf8mb4 -N; }
+exec_file() { $RUNNER --default-character-set=utf8mb4 < "$1"; }
 
 # 版本表
 run_sql "CREATE TABLE IF NOT EXISTS schema_migrations (

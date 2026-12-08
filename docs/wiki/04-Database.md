@@ -91,6 +91,9 @@ categories（parent_id 自关联，level 1~3）
 products ──> categories（category_id）
         ──> units（unit 名称引用，按 unit_type 校验）
         ──< product_barcodes（一品多条码，is_primary）
+        ──< batch_product_templates（商品 1:1 绑定模版，product_id UNIQUE）
+batch_templates ──< batch_template_attrs（属性清单，同模版内属性名唯一）
+             ──< batch_template_attr_options（枚举候选值，同属性内唯一）
 ```
 
 ## 2. 迁移脚本清单（按回放顺序）
@@ -120,6 +123,7 @@ products ──> categories（category_id）
 | `000028_product_unit_index` | `products.unit` 索引（单位占用检查/删除防护的查询路径） |
 | `000029_fix_dangling_category_refs` | 清理 000027 去重留下的悬空引用：子分类 parent_id 重映射到 MIN(id)；悬空商品连同条码删除；**幂等**（level 一致性由 000030 修复） |
 | `000030_fix_category_levels` | 分类 level 一致性修复：level 恒等于父级 level+1（顶级为 1，按祖先深度 CASE 计算，派生表包裹规避 1093）；**幂等** |
+| `000031_batch_templates` | 批次模版：4 表（`batch_templates` / `batch_template_attrs` / `batch_template_attr_options` / `batch_product_templates`，外键均 CASCADE，`product_id UNIQUE` 实现一商品一模版）+ 7 个权限点（`menu:batch_template` 挂 menu:products sort 4、按钮/数据点挂菜单下）；CREATE TABLE IF NOT EXISTS + INSERT IGNORE，**幂等** |
 | `schema_migrations` | 由回放脚本自动维护的版本表（filename PK, applied_at），非业务表 |
 
 ## 3. 表结构摘要
@@ -167,6 +171,13 @@ products ──> categories（category_id）
 
 `product_id, barcode(全局 UNIQUE), is_primary`。一品多条码；主条码在应用层保证唯一。
 
+### 批次模版四表（迁移 `000031`）
+
+- `batch_templates`：`name VARCHAR(64) UNIQUE`、`remark`、`created_by/updated_by`、时间戳。
+- `batch_template_attrs`：`template_id` FK→batch_templates CASCADE；`name`；`attr_type ENUM('text','textarea','enum','image','video')`；`is_required TINYINT(1)`；`default_value VARCHAR(255) NULL`；`sort_order`；`uq_btattr_name (template_id, name)` + `idx_btattr_tpl`。
+- `batch_template_attr_options`：`attr_id` FK→batch_template_attrs CASCADE；`option_value`；`sort_order`；`uq_attr_option (attr_id, option_value)`。
+- `batch_product_templates`：`template_id` FK→batch_templates CASCADE、`product_id` FK→products CASCADE 且 **UNIQUE（一个商品最多绑定一个模版）**；`idx_bpt_tpl`。
+
 ### RBAC 四表
 
 - `roles`：`code UNIQUE, name, remark, is_system`（admin 为内置）。
@@ -186,6 +197,7 @@ menu:products             商品主数据（父）
   menu:units              单位维护
   menu:categories         分类维护
   menu:maintenance        商品维护
+  menu:batch_template     批次模版
 menu:permission           权限管理（父）
   menu:permission:users   用户管理
   menu:permission:roles   角色管理
@@ -193,11 +205,14 @@ menu:permission           权限管理（父）
 btn:units:{create,update,delete,import,search,cols,pager}
 btn:categories:{create,update,delete,import,search,cols}
 btn:maintenance:{create_weight,create_count,update,delete,search,cols}
+btn:batch_template:{create,update,delete,bind}
 btn:permission:{create,update,delete,import,cols}
 
 data:units:all            单位数据-全部
 data:units:own            单位数据-仅本人
 data:units:col:{name,unit_type,source,alias,created_by,created_at,updated_by,updated_at}
+data:batch_template:all   模版数据-全部
+data:batch_template:own   模版数据-仅本人
 ```
 
 > 约定（README「权限同步约定」）：新增菜单/按钮/数据范围/表格列必须同步在迁移脚本中 `INSERT IGNORE` 注册权限点，前端按 `session.can(...)` 门控，后端写接口 `require_perm` 校验。

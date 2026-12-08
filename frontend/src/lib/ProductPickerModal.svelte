@@ -1,0 +1,650 @@
+<script>
+	import { onMount } from 'svelte';
+	import { api } from '$lib/api';
+
+	// 商品复选选择器（公共组件，可被任意页面复用）：
+	// 上方 = 搜索框 + 查看已选（小面板可单个删除）；中部 = 左树型分类 / 右带表头商品列表（复选框，服务端分页）；
+	// 底部 = 取消 / 确定。组件内部自治：自取分类树与商品列表；selected/disabledIds 仅用于初始化勾选与禁用态。
+	// props：
+	//   open          $bindable 显隐
+	//   title         弹窗标题
+	//   selected      初始已选商品 id 数组（调用方在打开前构造好）
+	//   disabledIds   禁用勾选的商品 id 集合（如已绑定其他模版的商品）
+	//   disabledText  禁用行尾提示文案（缺省「已绑定其他模版」）
+	//   confirmText   确定按钮文案（缺省「确定」）
+	//   onconfirm     (ids: number[]) => Promise：确定回调；调用方负责保存，成功时自行关闭 open；抛错则保持打开
+	//   onclose       关闭回调（取消 / 遮罩点击）
+
+	let {
+		open = $bindable(false),
+		title = '选择商品',
+		selected = $bindable([]),
+		selectedInfo = {},
+		disabledIds = new Set(),
+		disabledText = '已绑定其他模版',
+		confirmText = '确定',
+		onconfirm,
+		onclose
+	} = $props();
+
+	const PAGE_SIZES = [100, 300, 500, 800];
+
+	// ---- 分类树 ----
+	let cats = $state([]);
+	let expanded = $state({});
+	let selectedId = $state(0);
+
+	const byParent = (pid) => cats.filter((c) => c.parent_id === pid);
+	const roots = $derived(byParent(null));
+
+	function hasKids(c) {
+		return cats.some((x) => x.parent_id === c.id);
+	}
+
+	// ---- 商品列表（服务端分页 + 搜索 + 分类过滤）----
+	let query = $state('');
+	let applied = $state('');
+	let products = $state([]);
+	let total = $state(0);
+	let page = $state(1);
+	let pageSize = $state(100);
+	let pages = $derived(Math.max(1, Math.ceil(total / pageSize)));
+	let listError = $state('');
+	let listLoading = $state(false);
+	let reqSeq = 0;
+
+	const totalPages = (n) => Math.max(1, Math.ceil(n / pageSize));
+
+	async function loadProducts() {
+		const seq = ++reqSeq;
+		listLoading = true;
+		listError = '';
+		try {
+			const qs = new URLSearchParams({ page: String(page), page_size: String(pageSize) });
+			if (selectedId) qs.set('category_id', String(selectedId));
+			if (applied) qs.set('q', applied);
+			const d = await api(`/api/products?${qs}`);
+			if (seq !== reqSeq) return;
+			products = d.items;
+			total = d.total;
+		} catch (e) {
+			if (seq !== reqSeq) return;
+			listError = e.message;
+		} finally {
+			if (seq === reqSeq) listLoading = false;
+		}
+	}
+
+	// ---- 勾选状态（初始化自 selected；跨页/翻页保持）----
+	let checked = $state(new Set());
+	let checkedInfo = $state({}); // id -> {name, code}，用于「查看已选」面板展示
+
+	onMount(async () => {
+		try {
+			cats = await api('/api/categories');
+		} catch (e) {
+			// 分类加载失败不阻塞选择（仍可在"全部分类"下勾选）
+		}
+		for (const id of selected) {
+			checked = new Set(checked).add(id);
+			// 回显项的名称/编码来自调用方（已选面板展示用），避免显示"商品#id"兜底
+			if (selectedInfo[id] && !checkedInfo[id]) {
+				checkedInfo = { ...checkedInfo, [id]: selectedInfo[id] };
+			}
+		}
+		await loadProducts();
+	});
+
+	function selectCat(c) {
+		selectedId = c.id;
+		page = 1;
+		loadProducts();
+	}
+
+	function search() {
+		applied = query.trim();
+		page = 1;
+		loadProducts();
+	}
+
+	function changePageSize(e) {
+		pageSize = Number(e.currentTarget.value);
+		page = 1;
+		loadProducts();
+	}
+
+	function goPage(p) {
+		if (p < 1 || p > pages) return;
+		page = p;
+		loadProducts();
+	}
+
+	// 行复选框：翻页/过滤后勾选集合不变（禁用项不可变）
+	function toggleRow(p, ev) {
+		const next = new Set(checked);
+		if (ev.currentTarget.checked) {
+			next.add(p.id);
+			checkedInfo = { ...checkedInfo, [p.id]: { name: p.name, code: p.code } };
+		} else {
+			next.delete(p.id);
+		}
+		checked = next;
+	}
+
+	// 表头全选：仅作用于当前页可选项
+	let allOnPage = $derived(
+		products.length > 0 &&
+			products.filter((p) => !disabledIds.has(p.id)).every((p) => checked.has(p.id))
+	);
+	function toggleAll(ev) {
+		const next = new Set(checked);
+		if (ev.currentTarget.checked) {
+			for (const p of products) {
+				if (!disabledIds.has(p.id)) {
+					next.add(p.id);
+					checkedInfo = { ...checkedInfo, [p.id]: { name: p.name, code: p.code } };
+				}
+			}
+		} else {
+			for (const p of products) next.delete(p.id);
+		}
+		checked = next;
+	}
+
+	// ---- 已选小面板 ----
+	let showSelected = $state(false);
+	let selList = $derived(
+		[...checked].map((id) => ({ id, ...(checkedInfo[id] || { name: `商品#${id}`, code: '' }) }))
+	);
+	function removeSelected(id) {
+		const next = new Set(checked);
+		next.delete(id);
+		checked = next;
+	}
+
+	// ---- 确定 ----
+	let saving = $state(false);
+	let toast = $state('');
+	let toastTimer;
+
+	async function confirm() {
+		if (saving || !onconfirm) return;
+		saving = true;
+		try {
+			await onconfirm([...checked]);
+		} catch (e) {
+			clearTimeout(toastTimer);
+			toast = e.message || '保存失败';
+			toastTimer = setTimeout(() => (toast = ''), 4000);
+		} finally {
+			saving = false;
+		}
+	}
+
+	function cancel() {
+		open = false;
+		if (onclose) onclose();
+	}
+
+	const pageBtns = $derived(() => {
+		const arr = [];
+		const start = Math.max(1, Math.min(page - 2, pages - 4));
+		const end = Math.min(pages, start + 4);
+		for (let p = start; p <= end; p++) arr.push(p);
+		return arr;
+	});
+</script>
+
+{#if open}
+	<div
+		class="overlay"
+		onclick={cancel}
+		ondragover={(e) => e.preventDefault()}
+		ondrop={(e) => e.preventDefault()}
+	>
+		<div class="modal" role="dialog" aria-modal="true" onclick={(e) => e.stopPropagation()}>
+			{#if toast}<div class="toast" role="alert">{toast}</div>{/if}
+			<h2>{title}</h2>
+
+			<div class="topbar">
+				<div class="search">
+					<input
+						placeholder="搜索商品名称 / 编码 / 条码 / 规格"
+						bind:value={query}
+						onkeydown={(e) => e.key === 'Enter' && search()}
+					/>
+					<button class="search-btn" onclick={search} aria-label="搜索" title="搜索">
+						<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+							<circle cx="11" cy="11" r="7" /><line x1="16.5" y1="16.5" x2="21" y2="21" />
+						</svg>
+					</button>
+				</div>
+				<button type="button" class="sel-btn" onclick={() => (showSelected = !showSelected)}>
+					查看已选（{checked.size}）
+				</button>
+			</div>
+
+			<div class="split">
+				<div class="left-card">
+					<div class="tree">
+						<div class="tnode lv0" class:sel={selectedId === 0}>
+							<span class="tspacer"></span>
+							<button type="button" class="tname all" onclick={() => selectCat({ id: 0 })}>全部分类</button>
+						</div>
+						{#each roots as r (r.id)}
+							{@render node(r)}
+						{:else}
+							<span class="muted" style="padding: 0.5rem;">暂无分类</span>
+						{/each}
+					</div>
+				</div>
+
+				<div class="right-card">
+					{#if listLoading}<p class="loading">商品列表加载中…</p>{/if}
+					{#if listError}<p class="error">{listError}</p>{/if}
+					<div class="plist-wrap">
+						<table class="plist">
+							<thead>
+								<tr>
+									<th class="col-check">
+										<input
+											type="checkbox"
+											checked={allOnPage}
+											onchange={toggleAll}
+											aria-label="全选本页"
+										/>
+									</th>
+									<th>编码</th>
+									<th>名称</th>
+									<th>单位</th>
+									<th>规格</th>
+									<th>分类</th>
+									<th></th>
+								</tr>
+							</thead>
+							<tbody>
+								{#each products as p (p.id)}
+									<tr class:dis={disabledIds.has(p.id)}>
+										<td class="col-check">
+											<input
+												type="checkbox"
+												checked={checked.has(p.id)}
+												disabled={disabledIds.has(p.id)}
+												onchange={(e) => toggleRow(p, e)}
+												aria-label={`选择商品 ${p.name}`}
+											/>
+										</td>
+										<td>{p.code}</td>
+										<td>{p.name}</td>
+										<td>{p.unit}</td>
+										<td>{p.spec || '-'}</td>
+										<td>{p.category_name || '-'}</td>
+										<td>{#if disabledIds.has(p.id)}<span class="tag dis-tag">{disabledText}</span>{/if}</td>
+									</tr>
+								{:else}
+									{#if !listLoading}
+										<tr><td colspan="7" class="muted empty">暂无商品</td></tr>
+									{/if}
+								{/each}
+							</tbody>
+						</table>
+					</div>
+
+					{#if total > 0}
+						<div class="pager">
+							<span>共 {total} 条</span>
+							<label>每页
+								<select onchange={changePageSize}>
+									{#each PAGE_SIZES as n}
+										<option value={n}>{n}</option>
+									{/each}
+								</select>
+							</label>
+							<button disabled={page <= 1} onclick={() => goPage(page - 1)}>上一页</button>
+							{#each pageBtns() as p (p)}
+								<button class:cur={p === page} onclick={() => goPage(p)}>{p}</button>
+							{/each}
+							<button disabled={page >= pages} onclick={() => goPage(page + 1)}>下一页</button>
+							<span>{page} / {pages}</span>
+						</div>
+					{/if}
+				</div>
+			</div>
+
+			{#if showSelected}
+				<div class="sel-panel" role="dialog" aria-label="已选商品">
+					<div class="sel-head">
+						<span>已选 {selList.length} 个商品</span>
+						<button type="button" class="sel-close" onclick={() => (showSelected = false)} aria-label="关闭已选面板">×</button>
+					</div>
+					{#each selList as it (it.id)}
+						<div class="sel-item">
+							<span class="sel-name">{it.name}</span>
+							<span class="muted">{it.code}</span>
+							<button type="button" class="sel-del" onclick={() => removeSelected(it.id)} aria-label={`移除 ${it.name}`}>删除</button>
+						</div>
+					{:else}
+						<p class="muted empty">尚未选择商品</p>
+					{/each}
+				</div>
+			{/if}
+
+			<div class="actions">
+				<button type="button" onclick={cancel}>取消</button>
+				<button type="button" class="primary" disabled={saving} onclick={confirm}>
+					{saving ? '保存中…' : confirmText}
+				</button>
+			</div>
+		</div>
+	</div>
+{/if}
+
+{#snippet node(c)}
+	<div class="tnode lv{c.level}" class:sel={selectedId === c.id}>
+		{#if hasKids(c)}
+			<button
+				type="button"
+				class="ttoggle"
+				title={expanded[c.id] ? '收起' : '展开'}
+				onclick={(e) => {
+					e.stopPropagation();
+					expanded = { ...expanded, [c.id]: !expanded[c.id] };
+				}}
+			>
+				<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+					<rect x="1" y="1" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.2" />
+					<line x1="4" y1="7" x2="10" y2="7" stroke="currentColor" stroke-width="1.2" />
+					{#if !expanded[c.id]}
+						<line x1="7" y1="4" x2="7" y2="10" stroke="currentColor" stroke-width="1.2" />
+					{/if}
+				</svg>
+			</button>
+		{:else}
+			<span class="tspacer"></span>
+		{/if}
+		<button type="button" class="tname" onclick={() => selectCat(c)}>{c.name}</button>
+	</div>
+	{#if expanded[c.id]}
+		{#each byParent(c.id) as ch (ch.id)}
+			{@render node(ch)}
+		{/each}
+	{/if}
+{/snippet}
+
+<style>
+	.overlay {
+		position: fixed;
+		inset: 0;
+		background: rgb(0 0 0 / 0.35);
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		z-index: 50;
+	}
+	.modal {
+		background: #fff;
+		border-radius: 8px;
+		padding: 1rem 1.25rem;
+		/* 固定宽高：不随内容忽大忽小；小屏退化为视口限制 */
+		width: 1060px;
+		height: 72vh;
+		max-width: 96vw;
+		max-height: 90vh;
+		display: flex;
+		flex-direction: column;
+		position: relative;
+		box-shadow: 0 4px 20px rgb(0 0 0 / 0.18);
+	}
+	.modal h2 {
+		margin: 0 0 0.75rem;
+		flex-shrink: 0;
+	}
+
+	/* 上方：搜索 + 查看已选 */
+	.topbar {
+		display: flex;
+		gap: 0.75rem;
+		align-items: center;
+		margin-bottom: 0.6rem;
+		flex-shrink: 0;
+	}
+	.search {
+		display: flex;
+		flex: 1;
+	}
+	.search input {
+		border: 1px solid #ccc;
+		border-right: none;
+		border-radius: 4px 0 0 4px;
+		padding: 0.35rem 0.5rem;
+		flex: 1;
+	}
+	/* 全局按钮风格对齐其它页面弹窗：灰底 #f5f5f5 / 主按钮 #1677ff 白字 */
+	button {
+		padding: 0.4rem 0.8rem;
+		border: 1px solid #ccc;
+		border-radius: 4px;
+		background: #f5f5f5;
+		cursor: pointer;
+	}
+	button.primary {
+		background: #1677ff;
+		border-color: #1677ff;
+		color: #fff;
+	}
+	button:disabled {
+		opacity: 0.6;
+		cursor: default;
+	}
+	.search-btn {
+		padding: 0 0.6rem;
+		background: none;
+		border: 1px solid #ccc;
+		border-left: none;
+		border-radius: 0 4px 4px 0;
+		display: flex;
+		align-items: center;
+		color: #666;
+	}
+	.search-btn:hover {
+		color: #1677ff;
+	}
+	.sel-btn {
+		border: 1px solid #1677ff;
+		color: #1677ff;
+		border-radius: 4px;
+		padding: 0.35rem 0.8rem;
+		background: #fff;
+		flex-shrink: 0;
+	}
+	.sel-btn:hover {
+		background: #f2f6ff;
+	}
+
+	/* 中部：左树 / 右表 */
+	.split {
+		display: flex;
+		gap: 0.75rem;
+		min-height: 0;
+		flex: 1;
+	}
+	.left-card {
+		width: 220px;
+		flex-shrink: 0;
+		border: 1px solid #e8e8e8;
+		border-radius: 6px;
+		overflow-y: auto;
+		padding: 0.5rem;
+	}
+	.tnode {
+		display: flex;
+		align-items: center;
+		gap: 2px;
+	}
+	.tnode.lv1 .tname { padding-left: 12px; }
+	.tnode.lv2 .tname { padding-left: 24px; }
+	.tnode.lv3 .tname { padding-left: 36px; }
+	.tname {
+		background: none;
+		border: none;
+		text-align: left;
+		padding: 3px 4px;
+		border-radius: 4px;
+		flex: 1;
+	}
+	.tname:hover { background: #f2f6ff; }
+	.tnode.sel .tname { color: #1677ff; font-weight: 600; }
+	.ttoggle, .tspacer {
+		width: 18px;
+		height: 18px;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		border: none;
+		background: none;
+		color: #999;
+		padding: 0;
+		cursor: pointer;
+	}
+	.tname.all { font-weight: 600; }
+
+	.right-card {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		border: 1px solid #e8e8e8;
+		border-radius: 6px;
+		overflow: hidden;
+	}
+	.plist {
+		width: 100%;
+		border-collapse: collapse;
+		font-size: 0.9rem;
+	}
+	.plist th, .plist td {
+		border-bottom: 1px solid #f0f0f0;
+		padding: 0.4rem 0.6rem;
+		text-align: left;
+		white-space: nowrap;
+	}
+	.plist th { background: #fafafa; font-weight: 600; position: sticky; top: 0; z-index: 1; }
+	.col-check { width: 36px; text-align: center; }
+	.plist tr:hover td { background: #f7faff; }
+	.plist tr.dis td { color: #bbb; }
+	.plist tr.dis:hover td { background: none; }
+	.dis-tag { background: #f5f5f5; color: #999; font-size: 0.75rem; padding: 1px 6px; border-radius: 4px; }
+	.empty { padding: 1rem; text-align: center; }
+
+	.plist-wrap {
+		max-height: none;
+		flex: 1;
+		min-height: 0;
+		overflow-y: auto;
+	}
+
+	.pager {
+		display: flex;
+		gap: 0.4rem;
+		align-items: center;
+		padding: 0.5rem 0.6rem;
+		border-top: 1px solid #f0f0f0;
+		font-size: 0.85rem;
+		flex-shrink: 0;
+		flex-wrap: wrap;
+		color: #666;
+	}
+	.pager select {
+		padding: 0.3rem 0.5rem;
+		border: 1px solid #d9d9d9;
+		border-radius: 4px;
+		background: #fff;
+	}
+	.pager button {
+		padding: 0.3rem 0.7rem;
+		border: 1px solid #d9d9d9;
+		border-radius: 4px;
+		background: #fff;
+		cursor: pointer;
+	}
+	.pager button:disabled {
+		opacity: 0.5;
+		cursor: default;
+	}
+	.pager button.cur {
+		background: #1677ff;
+		color: #fff;
+		border-color: #1677ff;
+	}
+
+	/* 已选小面板：覆盖在弹窗内容上层 */
+	.sel-panel {
+		position: absolute;
+		top: 56px;
+		right: 24px;
+		width: 320px;
+		max-height: 60vh;
+		overflow-y: auto;
+		background: #fff;
+		border: 1px solid #e0e0e0;
+		border-radius: 8px;
+		box-shadow: 0 6px 24px rgb(0 0 0 / 0.15);
+		padding: 0.6rem 0.8rem;
+		z-index: 60;
+	}
+	.sel-head {
+		display: flex;
+		justify-content: space-between;
+		align-items: center;
+		font-weight: 600;
+		margin-bottom: 0.4rem;
+	}
+	.sel-close {
+		border: none;
+		background: none;
+		font-size: 1.1rem;
+		color: #999;
+		cursor: pointer;
+		padding: 0 4px;
+	}
+	.sel-item {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+		padding: 0.3rem 0;
+		border-bottom: 1px solid #f5f5f5;
+	}
+	.sel-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+	.sel-del {
+		border: 1px solid #ffccc7;
+		color: #d4380d;
+		background: #fff;
+		border-radius: 4px;
+		font-size: 0.8rem;
+		padding: 1px 8px;
+	}
+	.sel-del:hover { background: #fff2f0; }
+
+	.actions {
+		display: flex;
+		gap: 0.5rem;
+		justify-content: flex-end;
+		margin-top: 0.8rem;
+		flex-shrink: 0;
+	}
+
+	.toast {
+		position: absolute;
+		top: 10px;
+		left: 50%;
+		transform: translateX(-50%);
+		z-index: 100;
+		background: #fff1f0;
+		border: 1px solid #ffccc7;
+		color: #cf1322;
+		border-radius: 6px;
+		padding: 0.4rem 1rem;
+	}
+	.error { color: #cf1322; }
+	.muted { color: #999; }
+</style>
