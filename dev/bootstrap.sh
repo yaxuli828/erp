@@ -47,13 +47,8 @@ mysqladmin --socket="$SOCK" ping >/dev/null 2>&1 || { echo '[bootstrap] mariadbd
 # ---- 4. root 密码 / erp 库 / 迁移 ----
 mysql -uroot --socket="$SOCK" -e "ALTER USER 'root'@'localhost' IDENTIFIED VIA mysql_native_password USING PASSWORD('root'); FLUSH PRIVILEGES;" >/dev/null 2>&1 || true
 mysql -uroot -proot -h 127.0.0.1 -e "CREATE DATABASE IF NOT EXISTS erp DEFAULT CHARSET utf8mb4 COLLATE utf8mb4_unicode_ci;"
-NT=$(mysql -uroot -proot -h 127.0.0.1 -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='erp'" 2>/dev/null || echo x)
-if [ "$NT" = "0" ]; then
-	echo '[bootstrap] erp 库为空，回放迁移 …'
-	for f in $(ls backend/migrations/*.sql | sort); do
-		mysql -uroot -proot -h 127.0.0.1 erp < "$f"
-	done
-fi
+# 迁移回放：schema_migrations 表跟踪版本，幂等，可重复执行
+sh dev/replay-migrations.sh -- mysql -uroot -proot -h 127.0.0.1 erp
 
 # ---- 5. 依赖 ----
 [ -d dev/node_modules/mysql2 ] || (cd dev && npm install --no-audit --no-fund >/dev/null 2>&1)

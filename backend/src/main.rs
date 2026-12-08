@@ -1,11 +1,20 @@
 use erp_backend::{db, routes, AppState};
-use tower_http::cors::{Any, CorsLayer};
+use tower_http::cors::{AllowOrigin, Any, CorsLayer};
 use tower_http::trace::TraceLayer;
 use tracing_subscriber::EnvFilter;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     dotenvy::dotenv().ok();
+
+    // 生产环境必须配置非默认 JWT 密钥，否则拒绝启动
+    if std::env::var("ERP_ENV").as_deref() == Ok("production") {
+        let secret = std::env::var("JWT_SECRET").unwrap_or_default();
+        if secret.is_empty() || secret == "dev-secret-change-me" {
+            eprintln!("致命错误：ERP_ENV=production 时必须设置非默认的 JWT_SECRET");
+            std::process::exit(1);
+        }
+    }
 
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -24,15 +33,28 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         tracing::warn!("MySQL 暂时不可达，服务仍会启动（/api/health 会报告数据库状态）: {e}");
     }
 
+    // CORS：CORS_ORIGIN 配置允许的 Origin（逗号分隔）；未配置时保持开发默认 Any
+    let cors = match std::env::var("CORS_ORIGIN") {
+        Ok(origins) if !origins.trim().is_empty() => {
+            let list: Vec<_> = origins
+                .split(',')
+                .filter_map(|s| s.trim().parse().ok())
+                .collect();
+            CorsLayer::new()
+                .allow_origin(AllowOrigin::list(list))
+                .allow_methods(Any)
+                .allow_headers(Any)
+        }
+        _ => CorsLayer::new()
+            .allow_origin(Any)
+            .allow_methods(Any)
+            .allow_headers(Any),
+    };
+
     let state = AppState { db: db.clone() };
     let app = routes::router(state)
         .layer(TraceLayer::new_for_http())
-        .layer(
-            CorsLayer::new()
-                .allow_origin(Any)
-                .allow_methods(Any)
-                .allow_headers(Any),
-        );
+        .layer(cors);
 
     let addr = std::env::var("BIND_ADDR").unwrap_or_else(|_| "0.0.0.0:8080".to_string());
     let listener = tokio::net::TcpListener::bind(&addr).await?;

@@ -15,6 +15,9 @@ pub struct Claims {
     pub role: String,
     /// Unix 秒级过期时间
     pub exp: i64,
+    /// 登录态版本：与 users.token_version 比对，不一致即视为已撤销（旧令牌缺省为 0）
+    #[serde(default)]
+    pub tv: i64,
 }
 
 /// 从环境变量读取 JWT 密钥；未配置时使用开发默认值并告警
@@ -28,14 +31,15 @@ pub fn jwt_secret() -> String {
     }
 }
 
-/// 签发登录令牌（默认 24 小时有效）
-pub fn issue_token(user_id: i64, username: &str, role: &str) -> Result<String, AppError> {
+/// 签发登录令牌（默认 24 小时有效），tv 为当前 users.token_version
+pub fn issue_token(user_id: i64, username: &str, role: &str, tv: i64) -> Result<String, AppError> {
     let exp = Utc::now().timestamp() + 24 * 3600;
     let claims = Claims {
         sub: user_id,
         username: username.to_string(),
         role: role.to_string(),
         exp,
+        tv,
     };
     encode(
         &Header::default(),
@@ -56,11 +60,13 @@ pub fn decode_token(token: &str) -> Result<Claims, AppError> {
     Ok(data.claims)
 }
 
-/// 从请求头中提取并校验当前登录用户
+/// 从请求头中提取并校验当前登录用户（只验签名与过期时间；
+/// 撤销校验通过 tv 与库中 users.token_version 比对，在 require_perm / me 处执行）
 #[derive(Clone)]
 pub struct AuthUser {
     pub id: i64,
     pub username: String,
+    pub tv: i64,
 }
 
 impl<S> FromRequestParts<S> for AuthUser
@@ -82,6 +88,7 @@ where
         Ok(AuthUser {
             id: claims.sub,
             username: claims.username,
+            tv: claims.tv,
         })
     }
 }

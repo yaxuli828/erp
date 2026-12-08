@@ -17,9 +17,13 @@ async fn check(
             axum::http::StatusCode::OK,
             Json(json!({ "status": "ok", "database": "up" })),
         ),
-        Err(e) => (
-            axum::http::StatusCode::SERVICE_UNAVAILABLE,
-            Json(json!({ "status": "degraded", "database": "down", "detail": e.to_string() })),
-        ),
+        Err(e) => {
+            // 细节只写日志，不返回给客户端（避免泄漏数据库主机/账号等内部信息）
+            tracing::error!("健康检查数据库不可达: {e}");
+            (
+                axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                Json(json!({ "status": "degraded", "database": "down" })),
+            )
+        }
     }
 }

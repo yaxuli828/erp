@@ -59,28 +59,54 @@ pub async fn has_perm(db: &MySqlPool, user_id: i64, code: &str) -> AppResult<boo
     Ok(is_admin || perms.iter().any(|c| c == code))
 }
 
-/// 单位数据范围：all / own / none
-pub async fn units_scope(db: &MySqlPool, user_id: i64) -> AppResult<String> {
-    let (is_admin, perms) = load_user_perms(db, user_id).await?;
-    if is_admin {
-        return Ok("all".into());
+/// 登录态校验：token 中的 tv 必须与库中 users.token_version 一致，
+/// 否则说明该用户在签token之后改过密码/被删除，令牌视为已撤销
+pub async fn check_token_version(db: &MySqlPool, auth: &AuthUser) -> AppResult<()> {
+    let row: Option<(i64,)> = sqlx::query_as("SELECT token_version FROM users WHERE id = ?")
+        .bind(auth.id)
+        .fetch_optional(db)
+        .await?;
+    match row {
+        None => Err(AppError::Unauthorized("用户不存在或已被删除".into())),
+        Some((v,)) if v != auth.tv => Err(AppError::Unauthorized("登录状态已失效，请重新登录".into())),
+        Some(_) => Ok(()),
     }
-    if perms.iter().any(|c| c == "data:units:all") {
-        return Ok("all".into());
-    }
-    if perms.iter().any(|c| c == "data:units:own") {
-        return Ok("own".into());
-    }
-    Ok("none".into())
 }
 
-/// 接口级权限校验，无权限返回 403
+/// 接口级权限校验：先校验登录态（token_version），再校验权限，无权限返回 403
 pub async fn require_perm(auth: &AuthUser, db: &MySqlPool, code: &str) -> AppResult<()> {
+    check_token_version(db, auth).await?;
     if has_perm(db, auth.id, code).await? {
         Ok(())
     } else {
         Err(AppError::Forbidden(format!("缺少权限：{code}")))
     }
+}
+
+/// 接口级权限校验，同时返回 (是否超管, 权限集合) 供下游数据范围复用，避免二次查库
+pub async fn require_perm_with(
+    auth: &AuthUser,
+    db: &MySqlPool,
+    code: &str,
+) -> AppResult<(bool, Vec<String>)> {
+    check_token_version(db, auth).await?;
+    let (is_admin, perms) = load_user_perms(db, auth.id).await?;
+    if is_admin || perms.iter().any(|c| c == code) {
+        Ok((is_admin, perms))
+    } else {
+        Err(AppError::Forbidden(format!("缺少权限：{code}")))
+    }
+}
+
+/// 由 (是否超管, 权限集合) 派生单位数据范围：all / own / none
+pub fn units_scope_from(is_admin: bool, perms: &[String]) -> String {
+    if is_admin || perms.iter().any(|c| c == "data:units:all") {
+        return "all".into();
+    }
+    if perms.iter().any(|c| c == "data:units:own") {
+        return "own".into();
+    }
+    "none".to_string()
 }
 
 // ---------- 接口 ----------
@@ -163,7 +189,7 @@ async fn create_role(
     if exists.is_some() {
         return Err(AppError::BadRequest(format!("角色编码 {code} 已存在")));
     }
-    let id = sqlx::query(
+    let res = sqlx::query(
         "INSERT INTO roles (code, name, remark, created_by, updated_by) VALUES (?, ?, ?, ?, ?)",
     )
     .bind(&code)
@@ -172,8 +198,15 @@ async fn create_role(
     .bind(&auth.username)
     .bind(&auth.username)
     .execute(&state.db)
-    .await?
-    .last_insert_id() as i64;
+    .await;
+    // 并发下 code 唯一键冲突兜底为 400（先查后插的竞态窗口）
+    let id = match res {
+        Ok(r) => r.last_insert_id() as i64,
+        Err(e) if crate::routes::is_duplicate_key(&e) => {
+            return Err(AppError::BadRequest(format!("角色编码 {code} 已存在")))
+        }
+        Err(e) => return Err(e.into()),
+    };
     Ok(Json(get_role(&state.db, id).await?))
 }
 

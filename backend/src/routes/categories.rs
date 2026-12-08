@@ -1,7 +1,8 @@
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
@@ -41,13 +42,31 @@ pub struct CatInput {
     pub parent_id: Option<i64>,
 }
 
-/// GET /api/categories —— 全量分类（前端组树）
-async fn list(auth: AuthUser, State(state): State<AppState>) -> AppResult<Json<Vec<Category>>> {
+/// GET /api/categories —— 分类列表（page/page_size 可选分页；不传时为全量，供前端组树）
+async fn list(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Query(f): Query<crate::routes::PageQuery>,
+) -> AppResult<Json<Value>> {
     require_perm(&auth, &state.db, "menu:categories").await?;
+    if let Some((page, page_size)) = f.resolve() {
+        let (total,): (i64,) =
+            sqlx::query_as(&format!("SELECT COUNT(*) FROM ({SELECT_ALL}) AS t"))
+                .fetch_one(&state.db)
+                .await?;
+        let rows = sqlx::query_as::<_, Category>(&format!(
+            "{SELECT_ALL} ORDER BY c.level, c.id LIMIT ? OFFSET ?"
+        ))
+        .bind(page_size)
+        .bind((page - 1) * page_size)
+        .fetch_all(&state.db)
+        .await?;
+        return Ok(Json(json!({ "items": rows, "total": total, "page": page, "page_size": page_size })));
+    }
     let rows = sqlx::query_as::<_, Category>(&format!("{SELECT_ALL} ORDER BY c.level, c.id"))
         .fetch_all(&state.db)
         .await?;
-    Ok(Json(rows))
+    Ok(Json(json!(rows)))
 }
 
 async fn check_sibling_dup(
@@ -140,7 +159,7 @@ async fn update(
     get_one(&state, id).await
 }
 
-/// DELETE /api/categories/{id} —— 有子分类时禁止删除
+/// DELETE /api/categories/{id} —— 有子分类或已被商品引用时禁止删除
 async fn remove(
     auth: AuthUser,
     State(state): State<AppState>,
@@ -153,6 +172,14 @@ async fn remove(
         .await?;
     if kids.is_some() {
         return Err(AppError::BadRequest("该分类下还有子分类，请先删除子分类".into()));
+    }
+    // 分类被商品引用时禁止删除（products.category_id 无外键，应用层兜底）
+    let used: Option<(i64,)> = sqlx::query_as("SELECT id FROM products WHERE category_id = ? LIMIT 1")
+        .bind(id)
+        .fetch_optional(&state.db)
+        .await?;
+    if used.is_some() {
+        return Err(AppError::BadRequest("该分类下还有商品，不可删除".into()));
     }
     let result = sqlx::query("DELETE FROM categories WHERE id = ?")
         .bind(id)
@@ -217,6 +244,8 @@ async fn import(
         failed: vec![],
     };
 
+    // 整体事务：任一行 SQL 出错则全部回滚，避免半截导入
+    let mut tx = state.db.begin().await?;
     for (i, item) in p.items.iter().enumerate() {
         let name = item.name.trim().to_string();
         let parent = item.parent.as_deref().map(str::trim).unwrap_or("").to_string();
@@ -264,13 +293,14 @@ async fn import(
             .bind(parent_id)
             .bind(&auth.username)
             .bind(&auth.username)
-            .execute(&state.db)
+            .execute(&mut *tx)
             .await?;
         // 新分类加入名称索引，供后续行作为上级引用
         let new_id = ins.last_insert_id() as i64;
         by_name.entry(name.clone()).or_default().push((new_id, level, parent_id));
         result.created += 1;
     }
+    tx.commit().await?;
 
     Ok(Json(result))
 }

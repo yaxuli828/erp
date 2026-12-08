@@ -11,6 +11,8 @@ pub enum AppError {
     BadRequest(String),
     Unauthorized(String),
     Forbidden(String),
+    /// 登录尝试次数过多（限速）
+    TooManyRequests(String),
     #[allow(dead_code)]
     Internal(String),
 }
@@ -35,6 +37,7 @@ impl IntoResponse for AppError {
             AppError::BadRequest(msg) => (StatusCode::BAD_REQUEST, msg),
             AppError::Unauthorized(msg) => (StatusCode::UNAUTHORIZED, msg),
             AppError::Forbidden(msg) => (StatusCode::FORBIDDEN, msg),
+            AppError::TooManyRequests(msg) => (StatusCode::TOO_MANY_REQUESTS, msg),
             AppError::Internal(msg) => {
                 tracing::error!("内部错误: {msg}");
                 (StatusCode::INTERNAL_SERVER_ERROR, "服务器内部错误".to_string())

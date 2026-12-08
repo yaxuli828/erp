@@ -159,3 +159,82 @@ async fn rbac_tristate_and_gating() {
         .execute(&db).await.unwrap();
     sqlx::query("DELETE FROM roles WHERE code LIKE 't\\_rbac%'").execute(&db).await.unwrap();
 }
+
+/// 登录态撤销（改密码后旧令牌失效）、列表分页、用户导入事务
+#[tokio::test]
+async fn token_revoke_paging_and_import() {
+    let db = pool().await;
+
+    // ---- 清理旧 fixture ----
+    sqlx::query("DELETE ur FROM user_roles ur JOIN users u ON u.id = ur.user_id WHERE u.username LIKE 't\\_rev%'")
+        .execute(&db).await.unwrap();
+    sqlx::query("DELETE FROM users WHERE username LIKE 't\\_rev%'").execute(&db).await.unwrap();
+
+    // ---- fixture：管理员与目标用户（同密码 PW，均绑 admin 角色） ----
+    let admin_role: (i64,) = sqlx::query_as("SELECT id FROM roles WHERE code = 'admin'")
+        .fetch_one(&db).await.unwrap();
+    sqlx::query("INSERT INTO users (username, password_hash, display_name, role, created_by, updated_by) VALUES ('t_rev_admin', ?, '撤销测试管理员', 'admin', 'test', 'test'), ('t_rev_u1', ?, '撤销测试用户', 'operator', 'test', 'test')")
+        .bind(PW_HASH).bind(PW_HASH).execute(&db).await.unwrap();
+    for name in ["t_rev_admin", "t_rev_u1"] {
+        let (uid,): (i64,) = sqlx::query_as("SELECT id FROM users WHERE username = ?")
+            .bind(name).fetch_one(&db).await.unwrap();
+        sqlx::query("INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)")
+            .bind(uid).bind(admin_role.0).execute(&db).await.unwrap();
+    }
+    let (u1,): (i64,) = sqlx::query_as("SELECT id FROM users WHERE username = 't_rev_u1'")
+        .fetch_one(&db).await.unwrap();
+
+    let app = build_router(AppState { db: db.clone() });
+
+    // ---- 登录取旧令牌，确认初始可用 ----
+    let (st, v) = call(&app, "POST", "/api/auth/login", None,
+        json!({"username": "t_rev_u1", "password": PW})).await;
+    assert_eq!(st, StatusCode::OK);
+    let old_token = v["token"].as_str().unwrap().to_string();
+    let (st, _) = call(&app, "GET", "/api/auth/me", Some(&old_token), Value::Null).await;
+    assert_eq!(st, StatusCode::OK, "新签令牌应可用");
+
+    // ---- 管理员改密码 → 旧令牌被撤销 ----
+    let (st, v) = call(&app, "POST", "/api/auth/login", None,
+        json!({"username": "t_rev_admin", "password": PW})).await;
+    assert_eq!(st, StatusCode::OK);
+    let admin_token = v["token"].as_str().unwrap().to_string();
+    let (st, v) = call(&app, "PUT", &format!("/api/users/{u1}"), Some(&admin_token),
+        json!({"password": "newpass123"})).await;
+    assert_eq!(st, StatusCode::OK, "改密码应成功: {v}");
+    let (st, _) = call(&app, "GET", "/api/auth/me", Some(&old_token), Value::Null).await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED, "改密码后旧令牌应 401");
+    let (st, _) = call(&app, "GET", "/api/units/convert?from=kg&to=g&qty=1", Some(&old_token), Value::Null).await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED, "convert 也应拒绝已撤销令牌");
+    let (st, v) = call(&app, "POST", "/api/auth/login", None,
+        json!({"username": "t_rev_u1", "password": "newpass123"})).await;
+    assert_eq!(st, StatusCode::OK, "新密码应可登录: {v}");
+
+    // ---- 分页：units 列表带 page_size 返回 {items,total,page,page_size} ----
+    let (st, v) = call(&app, "GET", "/api/units?page=1&page_size=2", Some(&admin_token), Value::Null).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(v["page"], json!(1));
+    assert_eq!(v["page_size"], json!(2));
+    assert!(v["total"].as_i64().unwrap() >= v["items"].as_array().unwrap().len() as i64);
+    assert!(v["items"].as_array().unwrap().len() <= 2);
+
+    // ---- 导入事务：一行重复失败 + 一行成功，成功行落库 ----
+    let (st, v) = call(&app, "POST", "/api/users/import", Some(&admin_token), json!({
+        "items": [
+            {"username": "t_rev_u1", "password": PW},
+            {"username": "t_rev_new", "password": PW}
+        ]
+    })).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(v["created"], json!(1));
+    assert_eq!(v["failed"].as_array().unwrap().len(), 1);
+    assert_eq!(v["failed"][0]["row"], json!(1), "失败行号应从 1 起（数据行序）");
+    let cnt: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM users WHERE username = 't_rev_new'")
+        .fetch_one(&db).await.unwrap();
+    assert_eq!(cnt.0, 1, "导入成功行应落库");
+
+    // ---- 清理 fixture ----
+    sqlx::query("DELETE ur FROM user_roles ur JOIN users u ON u.id = ur.user_id WHERE u.username LIKE 't\\_rev%'")
+        .execute(&db).await.unwrap();
+    sqlx::query("DELETE FROM users WHERE username LIKE 't\\_rev%'").execute(&db).await.unwrap();
+}

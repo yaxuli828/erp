@@ -50,14 +50,10 @@ docker exec erp-mysql mysqladmin ping -h localhost -proot >/dev/null 2>&1 || {
 	echo '[dev] MySQL 启动失败：docker logs erp-mysql'
 	exit 1
 }
+# 迁移回放：schema_migrations 表跟踪版本，幂等，可重复执行
+sh dev/replay-migrations.sh -- docker exec -i erp-mysql mysql -uroot -proot erp
 NT=$(docker exec erp-mysql mysql -uroot -proot -N -e \
 	"SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='erp'" 2>/dev/null || echo 0)
-if [ "$NT" = "0" ]; then
-	echo '[dev] erp 库为空，回放迁移 …'
-	for f in $(ls backend/migrations/*.sql | sort); do
-		docker exec -i erp-mysql mysql -uroot -proot erp < "$f"
-	done
-fi
 echo "[dev] 数据库就绪（$NT 张表）"
 
 # ---- 2. 后端 .env ----
