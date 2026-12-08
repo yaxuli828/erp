@@ -359,7 +359,7 @@
 	{:else if col.key === 'spec'}{row.spec || '-'}
 	{:else if col.key === 'brand'}{row.brand || '-'}
 	{:else if col.key === 'multi_unit'}
-		{#if row.multi_unit}<span class="tag tag-c">是</span>{:else}<span class="dim">否</span>{/if}
+		{#if row.multi_unit}<span class="tag tag-c">是</span>{:else}<span class="tag tag-n">否</span>{/if}
 	{:else if col.key === 'barcode'}
 		{row.barcode || '-'}
 		{#if row.extra_count > 0}<span class="bc-more" title="另有 {row.extra_count} 条附加条码">+{row.extra_count}</span>{/if}
@@ -654,6 +654,7 @@
 	.tag { display: inline-block; padding: 0.05rem 0.45rem; border-radius: 3px; font-size: 0.78rem; }
 	.tag-w { background: #fff7e6; color: #d46b08; }
 	.tag-c { background: #e6f4ff; color: #1677ff; }
+	.tag-n { background: #f5f5f5; color: #999; }
 	button { padding: 0.4rem 0.8rem; border: 1px solid #ccc; border-radius: 4px; background: #f5f5f5; cursor: pointer; }
 	button.primary { background: #1677ff; border-color: #1677ff; color: #fff; }
 	button:disabled { opacity: 0.6; cursor: default; }
@@ -676,7 +677,6 @@
 	.bc-row button { padding: 0.4rem 0.7rem; border: 1px solid #ccc; border-radius: 4px; background: #fff; color: #c0392b; cursor: pointer; }
 	.bc-add { align-self: flex-start; padding: 0.2rem 0.6rem; font-size: 0.8rem; color: #1677ff; border-color: #91caff; background: #fff; }
 	.bc-more { color: #999; font-size: 0.78rem; margin-left: 0.25rem; }
-	.dim { color: #bbb; }
 	/* 多单位开关与转换链编辑器（复用弹窗 label/input 基础样式） */
 	.mu-switch { flex-direction: row; align-items: center; gap: 0.4rem; cursor: pointer; color: #333; }
 	.mu-switch input { width: auto; margin: 0; }
