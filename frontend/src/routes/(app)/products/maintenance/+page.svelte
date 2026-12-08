@@ -322,13 +322,14 @@
 		{/if}
 	{/snippet}
 
-<h1>商品维护</h1>
+<div class="page-head">
+	<h1>商品维护</h1>
 
-{#if catError}<p class="error">{catError}</p>{/if}
-{#if error}<p class="error">{error}</p>{/if}
-{#if toast && !showAdd}<div class="toast" role="alert">{toast}</div>{/if}
+	{#if catError}<p class="error">{catError}</p>{/if}
+	{#if error}<p class="error">{error}</p>{/if}
+	{#if toast && !showAdd}<div class="toast" role="alert">{toast}</div>{/if}
 
-<div class="toolbar">
+	<div class="toolbar">
 	{#if canSearch}
 		<div class="search">
 			<input
@@ -358,6 +359,7 @@
 			</div>
 		</div>
 	{/if}
+	</div>
 </div>
 
 <div class="split">
@@ -482,7 +484,11 @@
 {/if}
 
 <style>
-	h1 { font-size: 1.4rem; }
+	/* 页头固定：nav 改 fixed 脱离文档流，内容区留出 nav 高度；标题/搜索/操作行无背景 */
+	.page-head {
+		padding-top: 0.2rem;
+	}
+	h1 { font-size: 1.4rem; margin: 0 0 0.4rem; }
 	.toolbar { display: flex; gap: 0.8rem; align-items: center; justify-content: space-between; margin-bottom: 1rem; }
 	.search { position: relative; display: flex; align-items: center; }
 	.search input { width: 260px; padding: 0.45rem 2.2rem 0.45rem 0.7rem; border: 1px solid #ccc; border-radius: 4px; }

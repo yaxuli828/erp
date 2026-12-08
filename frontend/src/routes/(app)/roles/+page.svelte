@@ -251,27 +251,29 @@
 	{/if}
 {/snippet}
 
-<h1>角色管理</h1>
+<div class="page-head">
+	<h1>角色管理</h1>
 
-{#if error}<p class="error">{error}</p>{/if}
-{#if toast && !showRole && !showPerm}<div class="toast" role="alert">{toast}</div>{/if}
+	{#if error}<p class="error">{error}</p>{/if}
+	{#if toast && !showRole && !showPerm}<div class="toast" role="alert">{toast}</div>{/if}
 
-<div class="toolbar">
-	<div class="search">
-		<input
-			placeholder="搜索编码 / 名称"
-			bind:value={query}
-			onkeydown={(e) => e.key === 'Enter' && doSearch()}
-		/>
-		<button class="search-btn" onclick={doSearch} aria-label="搜索" title="搜索">
-			<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-				<circle cx="11" cy="11" r="7" /><line x1="16.5" y1="16.5" x2="21" y2="21" />
-			</svg>
-		</button>
+	<div class="toolbar">
+		<div class="search">
+			<input
+				placeholder="搜索编码 / 名称"
+				bind:value={query}
+				onkeydown={(e) => e.key === 'Enter' && doSearch()}
+			/>
+			<button class="search-btn" onclick={doSearch} aria-label="搜索" title="搜索">
+				<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+					<circle cx="11" cy="11" r="7" /><line x1="16.5" y1="16.5" x2="21" y2="21" />
+				</svg>
+			</button>
+		</div>
+		{#if session.can('btn:permission:create')}
+			<button class="primary" onclick={startCreateRole}>新增角色</button>
+		{/if}
 	</div>
-	{#if session.can('btn:permission:create')}
-		<button class="primary" onclick={startCreateRole}>新增角色</button>
-	{/if}
 </div>
 
 <DataTable
@@ -336,7 +338,8 @@
 {/if}
 
 <style>
-	h1 { font-size: 1.4rem; }
+	h1 { font-size: 1.4rem; margin: 0 0 0.4rem; }
+	.page-head { padding-top: 0.2rem; }
 	.toolbar { display: flex; gap: 0.8rem; align-items: center; justify-content: space-between; margin-bottom: 1rem; }
 	.search { position: relative; display: flex; align-items: center; }
 	.search input { width: 260px; padding: 0.45rem 2.2rem 0.45rem 0.7rem; border: 1px solid #ccc; border-radius: 4px; }

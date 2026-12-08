@@ -319,31 +319,33 @@
 	{/if}
 {/snippet}
 
-<h1>用户管理</h1>
+<div class="page-head">
+	<h1>用户管理</h1>
 
-{#if error}<p class="error">{error}</p>{/if}
-{#if toast && !showUser}<div class="toast" role="alert">{toast}</div>{/if}
+	{#if error}<p class="error">{error}</p>{/if}
+	{#if toast && !showUser}<div class="toast" role="alert">{toast}</div>{/if}
 
-<div class="toolbar">
-	<div class="search">
-		<input
-			placeholder="搜索用户名 / 显示名"
-			bind:value={query}
-			onkeydown={(e) => e.key === 'Enter' && doSearch()}
-		/>
-		<button class="search-btn" onclick={doSearch} aria-label="搜索" title="搜索">
-			<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-				<circle cx="11" cy="11" r="7" /><line x1="16.5" y1="16.5" x2="21" y2="21" />
-			</svg>
-		</button>
-	</div>
-	<div class="btn-group">
-		{#if session.can('btn:permission:import')}
-			<button onclick={() => (showImport = true)}>用户导入</button>
-		{/if}
-		{#if session.can('btn:permission:create')}
-			<button class="primary" onclick={startCreateUser}>新增用户</button>
-		{/if}
+	<div class="toolbar">
+		<div class="search">
+			<input
+				placeholder="搜索用户名 / 显示名"
+				bind:value={query}
+				onkeydown={(e) => e.key === 'Enter' && doSearch()}
+			/>
+			<button class="search-btn" onclick={doSearch} aria-label="搜索" title="搜索">
+				<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+					<circle cx="11" cy="11" r="7" /><line x1="16.5" y1="16.5" x2="21" y2="21" />
+				</svg>
+			</button>
+		</div>
+		<div class="btn-group">
+			{#if session.can('btn:permission:import')}
+				<button onclick={() => (showImport = true)}>用户导入</button>
+			{/if}
+			{#if session.can('btn:permission:create')}
+				<button class="primary" onclick={startCreateUser}>新增用户</button>
+			{/if}
+		</div>
 	</div>
 </div>
 
@@ -420,7 +422,8 @@
 {/if}
 
 <style>
-	h1 { font-size: 1.4rem; }
+	h1 { font-size: 1.4rem; margin: 0 0 0.4rem; }
+	.page-head { padding-top: 0.2rem; }
 	.toolbar { display: flex; gap: 0.8rem; align-items: center; justify-content: space-between; margin-bottom: 1rem; }
 	.btn-group { display: flex; gap: 0.5rem; }
 	.search { position: relative; display: flex; align-items: center; }

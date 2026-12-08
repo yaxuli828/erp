@@ -170,11 +170,12 @@
 	{/if}
 {/snippet}
 
-<h1>单位维护</h1>
+<div class="page-head">
+	<h1>单位维护</h1>
 
-{#if error}<p class="error">{error}</p>{/if}
+	{#if error}<p class="error">{error}</p>{/if}
 
-<div class="toolbar">
+	<div class="toolbar">
 	{#if session.can('btn:units:search')}
 		<div class="search">
 			<input
@@ -197,6 +198,7 @@
 		{#if session.can('btn:units:create')}
 			<button class="primary" onclick={startCreate}>新增单位</button>
 		{/if}
+	</div>
 	</div>
 </div>
 
@@ -263,7 +265,8 @@
 {/if}
 
 <style>
-	h1 { font-size: 1.4rem; }
+	h1 { font-size: 1.4rem; margin: 0 0 0.4rem; }
+	.page-head { padding-top: 0.2rem; }
 	.toolbar { display: flex; gap: 0.8rem; align-items: center; justify-content: space-between; margin-bottom: 1rem; }
 	.search { position: relative; display: flex; align-items: center; }
 	.search input { width: 260px; padding: 0.45rem 2.2rem 0.45rem 0.7rem; border: 1px solid #ccc; border-radius: 4px; }
