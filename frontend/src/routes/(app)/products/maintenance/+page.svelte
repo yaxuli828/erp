@@ -242,18 +242,20 @@
 
 	const typeName = (t) => (t === 'weight' ? '计重' : '计数');
 
+	// 列宽为百分比（配合 DataTable fixed 模式）：序号 4% + 以下 96% = 100%，
+	// 固定列宽后切换左侧分类/搜索时列宽不再随内容抖动
 	const PROD_COLUMNS = [
-		{ key: 'code', label: '商品编码' },
-		{ key: 'name', label: '商品名称' },
-		{ key: 'category_name', label: '分类' },
-		{ key: 'product_type', label: '类型' },
-		{ key: 'unit', label: '基本单位' },
-		{ key: 'spec', label: '规格' },
-		{ key: 'barcode', label: '条码' },
-		{ key: 'created_by', label: '建立人' },
-		{ key: 'created_at', label: '建立时间' },
-		{ key: 'updated_by', label: '修改人' },
-		{ key: 'updated_at', label: '最后修改时间' }
+		{ key: 'code', label: '商品编码', width: '9%' },
+		{ key: 'name', label: '商品名称', width: '14%' },
+		{ key: 'category_name', label: '分类', width: '8%' },
+		{ key: 'product_type', label: '类型', width: '6%' },
+		{ key: 'unit', label: '基本单位', width: '5%' },
+		{ key: 'spec', label: '规格', width: '8%' },
+		{ key: 'barcode', label: '条码', width: '10%' },
+		{ key: 'created_by', label: '建立人', width: '6%' },
+		{ key: 'created_at', label: '建立时间', width: '12%' },
+		{ key: 'updated_by', label: '修改人', width: '6%' },
+		{ key: 'updated_at', label: '最后修改时间', width: '12%' }
 	];
 
 	load();
@@ -379,6 +381,7 @@
 			rows={products}
 			storageKey="products"
 			colsPerm="btn:maintenance:cols"
+			fixed
 			emptyText={applied
 				? '未找到匹配的商品'
 				: selectedId

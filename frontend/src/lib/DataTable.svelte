@@ -4,14 +4,17 @@
 	import { session } from '$lib/session.svelte.js';
 
 	let {
-		columns, // [{key, label, perm?, fixedLast?}]
+		columns, // [{key, label, perm?, fixedLast?, width?}]；width 仅在 fixed 模式生效（如 '9%'）
 		rows,
 		storageKey,
 		renderCell, // snippet: ({row, col})
 		colsPerm = '', // 齿轮按钮权限码（空=不门控）
 		indexOffset = 0,
 		showIndex = true,
-		emptyText = '暂无数据'
+		emptyText = '暂无数据',
+		fixed = false, // 固定列宽模式：table-layout:fixed + 各列显式宽度，切换数据/筛选时列宽不再抖动
+		indexWidth = '4%', // fixed 模式下序号列宽
+		opsWidth = '9%' // fixed 模式下操作列宽
 	} = $props();
 
 	function currentUsername() {
@@ -135,14 +138,14 @@
 		</button>
 	{/if}
 	<div class="table-scroll" bind:this={scrollEl}>
-		<table>
+		<table class:fixed>
 			<thead>
 				<tr>
-					{#if showIndex}<th>序号</th>{/if}
+					{#if showIndex}<th style={fixed ? `width:${indexWidth}` : undefined}>序号</th>{/if}
 					{#each shownCols as col (col.key)}
-						<th>{col.label}</th>
+						<th style={fixed && col.width ? `width:${col.width}` : undefined}>{col.label}</th>
 					{/each}
-					{#if opsCol && hasRows}<th>操作</th>{/if}
+					{#if opsCol && hasRows}<th style={fixed ? `width:${opsWidth}` : undefined}>操作</th>{/if}
 				</tr>
 			</thead>
 			<tbody>
@@ -207,6 +210,11 @@
 	.gear-btn { position: absolute; top: 0.55rem; right: 0.6rem; background: #f5f7fa; border: none; padding: 2px; cursor: pointer; color: #999; display: inline-flex; z-index: 5; }
 	.gear-btn:hover { color: #1677ff; }
 	table { border-collapse: separate; border-spacing: 0; width: 100%; }
+	/* 固定列宽模式：列宽由首行/col 显式宽度决定，不随内容变化（切换分类/搜索/翻页时列宽稳定不抖动）；
+	   超宽内容以省略号截断，操作列按钮不截断 */
+	table.fixed { table-layout: fixed; }
+	table.fixed th, table.fixed td { overflow: hidden; text-overflow: ellipsis; }
+	table.fixed td.ops { overflow: visible; }
 	th { background: #f5f7fa; color: #666; font-size: 0.85rem; font-weight: 600; text-align: left; padding: 0.65rem 0.9rem; white-space: nowrap; }
 	td { padding: 0.65rem 0.9rem; border-bottom: 1px solid #f0f0f0; font-size: 0.9rem; white-space: nowrap; }
 	tbody tr:last-child td { border-bottom: none; }
