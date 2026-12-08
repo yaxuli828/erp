@@ -84,7 +84,9 @@ async fn register(
     Json(payload): Json<RegisterPayload>,
 ) -> AppResult<Json<LoginResponse>> {
     // 初始化判定必须原子：GET_LOCK 串行化并发注册，避免两个不同用户名同时读到
-    // COUNT=0 双双插入成功，创建出多个初始管理员（COUNT 检查本身无唯一键可兜底）
+    // COUNT=0 双双插入成功，创建出多个初始管理员（COUNT 检查本身无唯一键可兜底）。
+    // 注意：COUNT 检查与写入必须在持锁的同一连接上完成（手动 BEGIN/COMMIT），
+    // 若用 pool.begin() 会拿到池中另一条连接，检查与写入不再受锁保护，串行化失效。
     let mut conn = state.db.acquire().await?;
     let locked: (Option<i8>,) = sqlx::query_as("SELECT GET_LOCK('erp_bootstrap_register', 5)")
         .fetch_one(&mut *conn)
@@ -93,55 +95,75 @@ async fn register(
         return Err(AppError::Internal("系统繁忙，请稍后重试".into()));
     }
 
-    let result = async {
+    let username = payload.username.trim().to_string();
+    if username.is_empty() {
+        let _: Result<(Option<i8>,), _> =
+            sqlx::query_as("SELECT RELEASE_LOCK('erp_bootstrap_register')")
+                .fetch_one(&mut *conn)
+                .await;
+        return Err(AppError::BadRequest("用户名不能为空".into()));
+    }
+    if payload.password.len() < 6 {
+        let _: Result<(Option<i8>,), _> =
+            sqlx::query_as("SELECT RELEASE_LOCK('erp_bootstrap_register')")
+                .fetch_one(&mut *conn)
+                .await;
+        return Err(AppError::BadRequest("密码至少 6 位".into()));
+    }
+
+    let result: AppResult<Json<LoginResponse>> = async {
+        sqlx::query("BEGIN").execute(&mut *conn).await?;
         let (count,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM users")
             .fetch_one(&mut *conn)
             .await?;
         if count > 0 {
+            let _: Result<_, _> = sqlx::query("ROLLBACK").execute(&mut *conn).await;
             return Err(AppError::Forbidden("系统已存在用户，无法重复初始化".into()));
         }
 
-        let username = payload.username.trim().to_string();
-        if username.is_empty() {
-            return Err(AppError::BadRequest("用户名不能为空".into()));
-        }
-        if payload.password.len() < 6 {
-            return Err(AppError::BadRequest("密码至少 6 位".into()));
-        }
-
-        let hash = hash_password(&payload.password)?;
-        // 事务写入用户与角色绑定；锁内并发已串行化，1062 仅作最后兜底
-        let id = {
-            let mut tx = state.db.begin().await?;
-            let res = sqlx::query(
-                "INSERT INTO users (username, password_hash, display_name, role) VALUES (?, ?, ?, 'admin')",
-            )
-            .bind(&username)
-            .bind(hash)
-            .bind(payload.display_name.as_deref().unwrap_or(""))
-            .execute(&mut *tx)
-            .await;
-            let id = match res {
-                Ok(r) => r.last_insert_id() as i64,
-                Err(e) if crate::routes::is_duplicate_key(&e) => {
-                    return Err(AppError::Forbidden("系统已存在用户，无法重复初始化".into()))
-                }
-                Err(e) => return Err(e.into()),
-            };
-            // 首个用户绑定 admin 角色
-            if let Some(rid) = sqlx::query_as::<_, (i64,)>("SELECT id FROM roles WHERE code = 'admin'")
-                .fetch_optional(&mut *tx)
-                .await?
-            {
-                sqlx::query("INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)")
-                    .bind(id)
-                    .bind(rid.0)
-                    .execute(&mut *tx)
-                    .await?;
+        let hash = match hash_password(&payload.password) {
+            Ok(h) => h,
+            Err(e) => {
+                let _: Result<_, _> = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+                return Err(e);
             }
-            tx.commit().await?;
-            id
         };
+        let res = sqlx::query(
+            "INSERT INTO users (username, password_hash, display_name, role) VALUES (?, ?, ?, 'admin')",
+        )
+        .bind(&username)
+        .bind(hash)
+        .bind(payload.display_name.as_deref().unwrap_or(""))
+        .execute(&mut *conn)
+        .await;
+        // 锁内并发已串行化，1062 仅作最后兜底
+        let id = match res {
+            Ok(r) => r.last_insert_id() as i64,
+            Err(e) if crate::routes::is_duplicate_key(&e) => {
+                let _: Result<_, _> = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+                return Err(AppError::Forbidden("系统已存在用户，无法重复初始化".into()));
+            }
+            Err(e) => {
+                let _: Result<_, _> = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+                return Err(e.into());
+            }
+        };
+        // 首个用户绑定 admin 角色
+        if let Some(rid) = sqlx::query_as::<_, (i64,)>("SELECT id FROM roles WHERE code = 'admin'")
+            .fetch_optional(&mut *conn)
+            .await?
+        {
+            let res = sqlx::query("INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)")
+                .bind(id)
+                .bind(rid.0)
+                .execute(&mut *conn)
+                .await;
+            if let Err(e) = res {
+                let _: Result<_, _> = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+                return Err(e.into());
+            }
+        }
+        sqlx::query("COMMIT").execute(&mut *conn).await?;
         let token = issue_token(id, &username, "admin", 0)?;
         Ok(Json(LoginResponse {
             token,

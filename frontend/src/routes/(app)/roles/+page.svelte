@@ -68,17 +68,24 @@
 		showRole = true;
 	}
 
+	// 请求序号：快速连点多个角色的"配置权限"时，丢弃过期响应，
+	// 避免 states 与 roleForm 错位保存
+	let editReqSeq = 0;
 	async function startEditRole(r) {
+		const seq = ++editReqSeq;
 		roleEditId = r.id;
 		roleForm = { code: r.code, name: r.name, remark: r.remark || '' };
 		states = {};
 		statesLoaded = false;
 		try {
-			states = await api(`/api/roles/${r.id}/permissions`);
+			const loaded = await api(`/api/roles/${r.id}/permissions`);
+			if (seq !== editReqSeq) return;
+			states = loaded;
 			statesLoaded = true;
 		} catch {
 			// 拉取失败：保持未加载标记，保存时不提交权限部分，避免清空该角色现有权限
 		}
+		if (seq !== editReqSeq) return;
 		showRole = true;
 	}
 
@@ -149,7 +156,10 @@
 		}
 	}
 
+	// 请求序号：与 startEditRole 同理，防止快速切换角色时 states 错位
+	let permReqSeq = 0;
 	async function openPerms(r) {
+		const seq = ++permReqSeq;
 		permRoleId = r.id;
 		permRoleName = r.name;
 		if (r.code === 'admin') {
@@ -160,9 +170,12 @@
 		}
 		permAdmin = false;
 		try {
-			states = await api(`/api/roles/${r.id}/permissions`);
+			const loaded = await api(`/api/roles/${r.id}/permissions`);
+			if (seq !== permReqSeq) return;
+			states = loaded;
 			showPerm = true;
 		} catch (e) {
+			if (seq !== permReqSeq) return;
 			showToast(e.message);
 		}
 	}

@@ -160,7 +160,7 @@ async fn create(
     get_one(&state, id).await
 }
 
-/// PUT /api/units/{id} —— 系统内置单位不可修改
+/// PUT /api/units/{id} —— 系统内置单位不可修改；改名需查重且不得影响在用商品
 async fn update(
     auth: AuthUser,
     State(state): State<AppState>,
@@ -176,14 +176,50 @@ async fn update(
     if name.is_empty() {
         return Err(AppError::BadRequest("名称不能为空".into()));
     }
+    if name.len() > 64 {
+        return Err(AppError::BadRequest("名称最长 64 位".into()));
+    }
+    let alias = p.alias.as_deref().unwrap_or("").trim().to_string();
+    if alias.len() > 255 {
+        return Err(AppError::BadRequest("别名最长 255 位".into()));
+    }
 
-    sqlx::query("UPDATE units SET name = ?, alias = ?, updated_by = ? WHERE id = ?")
+    // 占用检查与改名在同一事务内 FOR UPDATE：商品按名称引用单位，
+    // 改名会使在用商品的 unit 悬空并绕过删除防护，因此直接禁止
+    let mut tx = state.db.begin().await?;
+    let dup: Option<(i64,)> = sqlx::query_as("SELECT id FROM units WHERE name = ? AND id <> ? LIMIT 1")
         .bind(&name)
-        .bind(p.alias.as_deref().unwrap_or(""))
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+    if dup.is_some() {
+        return Err(AppError::BadRequest(format!("单位 {name} 已存在")));
+    }
+    let used: Option<(i64,)> = sqlx::query_as("SELECT id FROM products WHERE unit = ? LIMIT 1 FOR UPDATE")
+        .bind(&row.name)
+        .fetch_optional(&mut *tx)
+        .await?;
+    if used.is_some() && name != row.name {
+        return Err(AppError::BadRequest(format!(
+            "单位「{}」已被商品使用，不可改名；请先调整相关商品的单位",
+            row.name
+        )));
+    }
+    let res = sqlx::query("UPDATE units SET name = ?, alias = ?, updated_by = ? WHERE id = ?")
+        .bind(&name)
+        .bind(&alias)
         .bind(&auth.username)
         .bind(id)
-        .execute(&state.db)
-        .await?;
+        .execute(&mut *tx)
+        .await;
+    // 并发下 name 唯一键冲突兜底为 400
+    if let Err(e) = res {
+        if crate::routes::is_duplicate_key(&e) {
+            return Err(AppError::BadRequest(format!("单位 {name} 已存在")));
+        }
+        return Err(e.into());
+    }
+    tx.commit().await?;
     get_one(&state, id).await
 }
 
@@ -253,7 +289,10 @@ async fn import(
     crate::routes::rbac::require_perm(&auth, &state.db, "btn:units:import").await?;
 
     let existing: Vec<(String,)> = sqlx::query_as("SELECT name FROM units").fetch_all(&state.db).await?;
-    let mut seen: std::collections::HashSet<String> = existing.into_iter().map(|r| r.0).collect();
+    // units.name 为 ci 排序规则（大小写不敏感），去重须按小写归一，
+    // 否则 "Kg"/"kg" 双双通过检查后撞唯一键导致整单回滚
+    let mut seen: std::collections::HashSet<String> =
+        existing.into_iter().map(|r| r.0.to_lowercase()).collect();
 
     let mut result = ImportResult {
         total: p.items.len(),
@@ -274,7 +313,23 @@ async fn import(
             });
             continue;
         }
-        if !seen.insert(name.clone()) {
+        if name.len() > 64 {
+            result.failed.push(FailedRow {
+                row: i + 1,
+                cols: vec![name, alias],
+                reason: "名称最长 64 位".into(),
+            });
+            continue;
+        }
+        if alias.len() > 255 {
+            result.failed.push(FailedRow {
+                row: i + 1,
+                cols: vec![name, alias],
+                reason: "别名最长 255 位".into(),
+            });
+            continue;
+        }
+        if !seen.insert(name.to_lowercase()) {
             result.failed.push(FailedRow {
                 row: i + 1,
                 cols: vec![name, alias],
@@ -282,14 +337,27 @@ async fn import(
             });
             continue;
         }
-        sqlx::query("INSERT INTO units (name, unit_type, base_rate, source, alias, created_by, updated_by)
+        let res = sqlx::query("INSERT INTO units (name, unit_type, base_rate, source, alias, created_by, updated_by)
              VALUES (?, 'count', 1, 'custom', ?, ?, ?)")
             .bind(&name)
             .bind(item.alias.as_deref().unwrap_or("").trim())
             .bind(&auth.username)
             .bind(&auth.username)
             .execute(&mut *tx)
-            .await?;
+            .await;
+        // 并发导入撞唯一键：按行失败而非整单回滚
+        if let Err(e) = res {
+            seen.remove(&name.to_lowercase());
+            if crate::routes::is_duplicate_key(&e) {
+                result.failed.push(FailedRow {
+                    row: i + 1,
+                    cols: vec![name, alias],
+                    reason: "单位已存在".into(),
+                });
+                continue;
+            }
+            return Err(e.into());
+        }
         result.created += 1;
     }
     tx.commit().await?;

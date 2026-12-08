@@ -35,13 +35,16 @@
 		}
 	});
 
-	// 路由级权限守卫：ready 后按当前路径校验菜单权限，无权限回到首页
-	// （路由变化或会话刷新导致权限变化时都会重新求值）
+	// 路由级权限守卫：ready 后按当前路径校验菜单权限；
+	// 无权限时跳转到首个有权路由（而非一律回 '/'，避免无 dashboard 权限时原地死循环）；
+	// 无任何有权路由时停留并显示无权限提示
 	$effect(() => {
 		const path = page.url.pathname;
 		if (!ready || !session.user) return;
 		const need = ROUTE_PERMS.find(([p]) => path === p);
-		if (need && !session.can(need[1])) goto('/');
+		if (!need || session.can(need[1])) return;
+		const fallback = ROUTE_PERMS.find(([, code]) => session.can(code));
+		if (fallback && fallback[0] !== path) goto(fallback[0]);
 	});
 
 	function logout() {
@@ -49,6 +52,17 @@
 		session.clear();
 		goto('/login');
 	}
+
+	// 当前路径无权且无任何可跳转的有权路由时，显示提示而非空白页
+	const denied = $derived(
+		ready &&
+			session.user &&
+			(() => {
+				const need = ROUTE_PERMS.find(([p]) => page.url.pathname === p);
+				if (!need || session.can(need[1])) return false;
+				return !ROUTE_PERMS.some(([, code]) => session.can(code));
+			})()
+	);
 </script>
 
 {#if ready}
@@ -87,11 +101,17 @@
 			</div>
 		{/if}
 		<span class="spacer"></span>
-		<span class="who">{session.user.display_name || session.user.username}（{session.user.role === 'admin' ? '管理员' : '操作员'}）</span>
+		{#if session.user}
+			<span class="who">{session.user.display_name || session.user.username}（{session.user.role === 'admin' ? '管理员' : '操作员'}）</span>
+		{/if}
 		<button onclick={logout}>退出</button>
 	</nav>
 	<main>
-		<slot />
+		{#if denied}
+			<p class="denied">您没有访问当前页面的权限，请联系管理员分配。</p>
+		{:else}
+			<slot />
+		{/if}
 	</main>
 {:else}
 	<main class="loading">加载中…</main>
@@ -125,4 +145,5 @@
 	nav button { border: 1px solid #ffffff59; background: transparent; color: #fff; border-radius: 4px; padding: 0.25rem 0.7rem; cursor: pointer; align-self: center; }
 	main { padding: 1.5rem; font-family: system-ui, sans-serif; }
 	.loading { padding: 3rem; text-align: center; color: #888; }
+	.denied { padding: 2rem; text-align: center; color: #888; }
 </style>

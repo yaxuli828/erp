@@ -9,6 +9,19 @@ use crate::error::{AppError, AppResult};
 use crate::routes::rbac::{has_perm, require_perm};
 use crate::AppState;
 
+/// 字段长度上限（与迁移中 VARCHAR 定义一致）：超长直接 400，避免 MySQL 1406 变 500
+const USERNAME_MAX: usize = 64;
+const DISPLAY_NAME_MAX: usize = 64;
+const PASSWORD_MAX: usize = 72; // bcrypt 超过 72 字节会被静默截断，明确拒绝
+
+/// 密码长度校验：至少 6 位且不超过 72 字节
+fn check_password_len(pw: &str) -> AppResult<()> {
+    if pw.trim().len() < 6 || pw.len() > PASSWORD_MAX {
+        return Err(AppError::BadRequest("密码长度须在 6–72 位之间".into()));
+    }
+    Ok(())
+}
+
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/", get(list).post(create))
@@ -118,13 +131,23 @@ async fn import(
     let existing: Vec<(String,)> = sqlx::query_as("SELECT username FROM users")
         .fetch_all(&state.db)
         .await?;
+    // users.username 为 ci 排序规则（大小写不敏感），去重须按小写归一，
+    // 否则 "Alice"/"alice" 双双通过检查后撞唯一键导致整单回滚
     let mut seen: std::collections::HashSet<String> =
-        existing.into_iter().map(|r| r.0).collect();
+        existing.into_iter().map(|r| r.0.to_lowercase()).collect();
 
     let mut result = UserImportResult {
         total: p.items.len(),
         created: 0,
         failed: vec![],
+    };
+
+    // 导入可能分配 admin 角色：取全局管理员锁，与删除/改角色串行化
+    let has_admin_row = p.items.iter().any(|it| it.role.as_deref().map(str::trim) == Some("admin"));
+    let _admin_lock = if has_admin_row {
+        Some(crate::routes::acquire_admin_lock(&state.db).await?)
+    } else {
+        None
     };
 
     // 整体事务：任一行 SQL 出错则全部回滚，避免半截导入
@@ -138,16 +161,24 @@ async fn import(
             result.failed.push(UserFailedRow { row: i + 1, cols, reason: "用户名（必填）未填写".into() });
             continue;
         }
-        if item.password.trim().len() < 6 {
-            result.failed.push(UserFailedRow { row: i + 1, cols, reason: "密码至少 6 位".into() });
+        if username.len() > USERNAME_MAX {
+            result.failed.push(UserFailedRow { row: i + 1, cols, reason: format!("用户名最长 {USERNAME_MAX} 位") });
             continue;
         }
-        if !seen.insert(username.clone()) {
+        if display.len() > DISPLAY_NAME_MAX {
+            result.failed.push(UserFailedRow { row: i + 1, cols, reason: format!("显示名最长 {DISPLAY_NAME_MAX} 位") });
+            continue;
+        }
+        if item.password.trim().len() < 6 || item.password.len() > PASSWORD_MAX {
+            result.failed.push(UserFailedRow { row: i + 1, cols, reason: "密码长度须在 6–72 位之间".into() });
+            continue;
+        }
+        if !seen.insert(username.to_lowercase()) {
             result.failed.push(UserFailedRow { row: i + 1, cols, reason: "用户名已存在".into() });
             continue;
         }
         let mut role_id: Option<i64> = None;
-        let legacy_role = "operator";
+        let mut legacy_role = "operator";
         if !role_code.is_empty() {
             let row: Option<(i64,)> = sqlx::query_as("SELECT id FROM roles WHERE code = ?")
                 .bind(&role_code)
@@ -156,9 +187,13 @@ async fn import(
             match row {
                 Some((rid,)) => {
                     role_id = Some(rid);
+                    // 与 create 一致：分配 admin 角色时 legacy role 列同步为 admin
+                    if role_code == "admin" {
+                        legacy_role = "admin";
+                    }
                 }
                 None => {
-                    seen.remove(&username);
+                    seen.remove(&username.to_lowercase());
                     result.failed.push(UserFailedRow { row: i + 1, cols, reason: format!("角色「{role_code}」不存在") });
                     continue;
                 }
@@ -175,14 +210,45 @@ async fn import(
         .bind(&auth.username)
         .bind(&auth.username)
         .execute(&mut *tx)
-        .await?;
-        let new_id = ins.last_insert_id() as i64;
+        .await;
+        // 并发导入撞唯一键/角色被并发删除：按行失败而非整单回滚
+        let new_id = match ins {
+            Ok(r) => r.last_insert_id() as i64,
+            Err(e) => {
+                seen.remove(&username.to_lowercase());
+                if crate::routes::is_duplicate_key(&e) {
+                    result.failed.push(UserFailedRow { row: i + 1, cols, reason: "用户名已存在".into() });
+                    continue;
+                }
+                if crate::routes::is_fk_violation(&e) {
+                    result.failed.push(UserFailedRow { row: i + 1, cols, reason: format!("角色「{role_code}」不存在") });
+                    continue;
+                }
+                return Err(e.into());
+            }
+        };
         if let Some(rid) = role_id {
-            sqlx::query("INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)")
+            let res = sqlx::query("INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)")
                 .bind(new_id)
                 .bind(rid)
                 .execute(&mut *tx)
-                .await?;
+                .await;
+            if let Err(e) = res {
+                // 用户行已插入，角色绑定失败须撤掉该用户，避免悬空
+                sqlx::query("DELETE FROM users WHERE id = ?")
+                    .bind(new_id)
+                    .execute(&mut *tx)
+                    .await?;
+                if crate::routes::is_duplicate_key(&e) {
+                    result.failed.push(UserFailedRow { row: i + 1, cols, reason: "角色重复分配".into() });
+                    continue;
+                }
+                if crate::routes::is_fk_violation(&e) {
+                    result.failed.push(UserFailedRow { row: i + 1, cols, reason: format!("角色「{role_code}」不存在") });
+                    continue;
+                }
+                return Err(e.into());
+            }
         }
         result.created += 1;
     }
@@ -281,8 +347,16 @@ async fn create(
 ) -> AppResult<Json<UserOut>> {
     require_perm(&auth, &state.db, "btn:permission:create").await?;
     let username = payload.username.trim().to_string();
-    if username.is_empty() || payload.password.len() < 6 {
-        return Err(AppError::BadRequest("用户名不能为空，密码至少 6 位".into()));
+    if username.is_empty() {
+        return Err(AppError::BadRequest("用户名不能为空".into()));
+    }
+    if username.len() > USERNAME_MAX {
+        return Err(AppError::BadRequest(format!("用户名最长 {USERNAME_MAX} 位")));
+    }
+    check_password_len(&payload.password)?;
+    let display = payload.display_name.as_deref().unwrap_or("").trim().to_string();
+    if display.len() > DISPLAY_NAME_MAX {
+        return Err(AppError::BadRequest(format!("显示名最长 {DISPLAY_NAME_MAX} 位")));
     }
 
     let exists: Option<(i64,)> = sqlx::query_as("SELECT id FROM users WHERE username = ?")
@@ -293,15 +367,22 @@ async fn create(
         return Err(AppError::BadRequest(format!("用户名 {username} 已存在")));
     }
 
-    // 校验角色存在
+    // 角色去重（重复 id 会撞 user_roles 唯一键）并校验存在
+    let mut role_ids: Vec<i64> = Vec::new();
     let mut role_codes: Vec<String> = Vec::new();
     for rid in &payload.role_ids {
+        if role_ids.contains(rid) {
+            continue;
+        }
         let row: Option<(String,)> = sqlx::query_as("SELECT code FROM roles WHERE id = ?")
             .bind(rid)
             .fetch_optional(&state.db)
             .await?;
         match row {
-            Some(r) => role_codes.push(r.0),
+            Some(r) => {
+                role_ids.push(*rid);
+                role_codes.push(r.0);
+            }
             None => return Err(AppError::BadRequest(format!("角色 {rid} 不存在"))),
         }
     }
@@ -313,6 +394,8 @@ async fn create(
 
     let hash = hash_password(&payload.password)?;
     let id = {
+        // 绑定 admin 角色时与删除/改角色串行化，防止并发制造零管理员
+        let _admin_lock = crate::routes::acquire_admin_lock(&state.db).await?;
         let mut tx = state.db.begin().await?;
         let res = sqlx::query(
             "INSERT INTO users (username, password_hash, display_name, role, created_by, updated_by)
@@ -320,7 +403,7 @@ async fn create(
         )
         .bind(&username)
         .bind(hash)
-        .bind(payload.display_name.as_deref().unwrap_or(""))
+        .bind(&display)
         .bind(legacy_role)
         .bind(&auth.username)
         .bind(&auth.username)
@@ -334,12 +417,22 @@ async fn create(
             }
             Err(e) => return Err(e.into()),
         };
-        for rid in &payload.role_ids {
-            sqlx::query("INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)")
+        for rid in &role_ids {
+            let res = sqlx::query("INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)")
                 .bind(id)
                 .bind(rid)
                 .execute(&mut *tx)
-                .await?;
+                .await;
+            // 角色在校验后被并发删除：映射为 400 而非 FK 500
+            if let Err(e) = res {
+                if crate::routes::is_duplicate_key(&e) {
+                    return Err(AppError::BadRequest("角色重复分配".into()));
+                }
+                if crate::routes::is_fk_violation(&e) {
+                    return Err(AppError::BadRequest(format!("角色 {rid} 不存在")));
+                }
+                return Err(e.into());
+            }
         }
         tx.commit().await?;
         id
@@ -368,73 +461,93 @@ async fn update(
 
     // 先做全部输入校验，再进入事务，避免中途失败留下半截修改
     if let Some(password) = payload.password.as_deref() {
-        if password.len() < 6 {
-            return Err(AppError::BadRequest("密码至少 6 位".into()));
+        check_password_len(password)?;
+    }
+    if let Some(name) = payload.display_name.as_deref() {
+        if name.trim().len() > DISPLAY_NAME_MAX {
+            return Err(AppError::BadRequest(format!("显示名最长 {DISPLAY_NAME_MAX} 位")));
         }
     }
-    // 角色分配变更：校验角色存在性（避免 FK 错误变 500），并防止移除最后一个管理员
-    if let Some(role_ids) = payload.role_ids.as_ref() {
-        let mut new_codes: Vec<String> = Vec::new();
-        for rid in role_ids {
+    // 角色分配变更：去重 + 校验存在性（避免 FK 错误变 500），并记录角色编码供防零管理员判断
+    let mut role_ids: Vec<i64> = Vec::new();
+    let mut role_codes: Vec<String> = Vec::new();
+    if let Some(raw) = payload.role_ids.as_ref() {
+        for rid in raw {
+            if role_ids.contains(rid) {
+                continue;
+            }
             let row: Option<(String,)> = sqlx::query_as("SELECT code FROM roles WHERE id = ?")
                 .bind(rid)
                 .fetch_optional(&state.db)
                 .await?;
             match row {
-                Some(r) => new_codes.push(r.0),
+                Some(r) => {
+                    role_ids.push(*rid);
+                    role_codes.push(r.0);
+                }
                 None => return Err(AppError::BadRequest(format!("角色 {rid} 不存在"))),
             }
         }
+    }
+    let changing_roles = payload.role_ids.is_some();
+
+    // 角色绑定变更时先取全局管理员锁（连接级 GET_LOCK，先于事务获取避免死锁），
+    // 使"防零管理员"检查与写入串行化；锁持有至本函数结束自动释放
+    let _admin_lock = if changing_roles {
+        Some(crate::routes::acquire_admin_lock(&state.db).await?)
+    } else {
+        None
+    };
+
+    // 角色 / 显示名 / 密码 / updated_by 在同一事务内提交
+    let mut tx = state.db.begin().await?;
+    if changing_roles {
+        // 防零管理员：当前绑 admin 且新角色集无 admin 时，系统必须仍有其他管理员
         let had_admin: Option<(i64,)> = sqlx::query_as(
             "SELECT ur.id FROM user_roles ur JOIN roles r ON r.id = ur.role_id
              WHERE ur.user_id = ? AND r.code = 'admin'",
         )
         .bind(id)
-        .fetch_optional(&state.db)
+        .fetch_optional(&mut *tx)
         .await?;
-        if had_admin.is_some() && !new_codes.iter().any(|c| c == "admin") {
+        if had_admin.is_some() && !role_codes.iter().any(|c| c == "admin") {
             if id == auth.id {
                 return Err(AppError::BadRequest("不能取消自己的管理员角色".into()));
             }
-            // 全局防零管理员：系统里必须至少保留一名绑定了 admin 角色的用户
             let others: Option<(i64,)> = sqlx::query_as(
                 "SELECT ur.user_id FROM user_roles ur JOIN roles r ON r.id = ur.role_id
                  WHERE r.code = 'admin' AND ur.user_id <> ?",
             )
             .bind(id)
-            .fetch_optional(&state.db)
+            .fetch_optional(&mut *tx)
             .await?;
             if others.is_none() {
                 return Err(AppError::BadRequest("系统必须至少保留一名管理员".into()));
             }
         }
-    }
-
-    // 角色 / 显示名 / 密码 / updated_by 在同一事务内提交
-    let mut tx = state.db.begin().await?;
-    if let Some(role_ids) = payload.role_ids.as_ref() {
         sqlx::query("DELETE FROM user_roles WHERE user_id = ?")
             .bind(id)
             .execute(&mut *tx)
             .await?;
-        for rid in role_ids {
-            sqlx::query("INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)")
+        for rid in &role_ids {
+            let res = sqlx::query("INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)")
                 .bind(id)
                 .bind(rid)
                 .execute(&mut *tx)
-                .await?;
+                .await;
+            // 角色在校验后被并发删除：映射为 400 而非 FK 500
+            if let Err(e) = res {
+                if crate::routes::is_duplicate_key(&e) {
+                    return Err(AppError::BadRequest("角色重复分配".into()));
+                }
+                if crate::routes::is_fk_violation(&e) {
+                    return Err(AppError::BadRequest(format!("角色 {rid} 不存在")));
+                }
+                return Err(e.into());
+            }
         }
-        // 同步 legacy role 列（必须在同一事务连接上查，否则读到的是未提交前的旧角色）
-        let has_admin = {
-            let row: Option<(i64,)> = sqlx::query_as(
-                "SELECT ur.id FROM user_roles ur JOIN roles r ON r.id = ur.role_id
-                 WHERE ur.user_id = ? AND r.code = 'admin'",
-            )
-            .bind(id)
-            .fetch_optional(&mut *tx)
-            .await?;
-            row.is_some()
-        };
+        // 同步 legacy role 列（在同一事务连接上查，读到的是本次修改后的角色）
+        let has_admin = role_codes.iter().any(|c| c == "admin");
         sqlx::query("UPDATE users SET role = ? WHERE id = ?")
             .bind(if has_admin { "admin" } else { "operator" })
             .bind(id)
@@ -471,7 +584,7 @@ async fn update(
     Ok(Json(to_out(&state, id).await?))
 }
 
-/// DELETE /api/users/{id} —— 删除用户（不能删自己）
+/// DELETE /api/users/{id} —— 删除用户（不能删自己；不能删掉最后一名管理员）
 async fn remove(
     auth: AuthUser,
     State(state): State<AppState>,
@@ -486,7 +599,34 @@ async fn remove(
         .bind(id)
         .fetch_optional(&state.db)
         .await?;
+    // 删除绑定 admin 角色的用户会移除一名管理员：取全局管理员锁串行化，
+    // 防止并发删除多名管理员导致零管理员（检查与删除必须同锁保护）
+    let is_admin_user: Option<(i64,)> = sqlx::query_as(
+        "SELECT ur.id FROM user_roles ur JOIN roles r ON r.id = ur.role_id
+         WHERE ur.user_id = ? AND r.code = 'admin'",
+    )
+    .bind(id)
+    .fetch_optional(&state.db)
+    .await?;
+    let _admin_lock = if is_admin_user.is_some() {
+        Some(crate::routes::acquire_admin_lock(&state.db).await?)
+    } else {
+        None
+    };
     let mut tx = state.db.begin().await?;
+    if is_admin_user.is_some() {
+        // 防零管理员：删掉该用户后，系统必须仍有其他绑 admin 角色的用户
+        let others: Option<(i64,)> = sqlx::query_as(
+            "SELECT ur.user_id FROM user_roles ur JOIN roles r ON r.id = ur.role_id
+             WHERE r.code = 'admin' AND ur.user_id <> ?",
+        )
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if others.is_none() {
+            return Err(AppError::BadRequest("系统必须至少保留一名管理员".into()));
+        }
+    }
     sqlx::query("DELETE FROM user_roles WHERE user_id = ?")
         .bind(id)
         .execute(&mut *tx)

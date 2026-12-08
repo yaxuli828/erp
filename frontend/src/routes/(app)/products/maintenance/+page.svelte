@@ -111,22 +111,28 @@
 		loadUnits();
 	}
 
+	// 请求序号：快速切换编辑不同商品时丢弃过期响应，避免表单与商品错位
+	let editReqSeq = 0;
 	async function openEdit(row) {
+		const seq = ++editReqSeq;
 		showEdit = true;
 		editProd = null;
 		loadUnits();
 		try {
-			editProd = await api(`/api/products/${row.id}`);
-			const bcs = editProd.barcodes || [];
+			const prod = await api(`/api/products/${row.id}`);
+			if (seq !== editReqSeq) return;
+			editProd = prod;
+			const bcs = prod.barcodes || [];
 			editForm = {
-				name: editProd.name,
-				category_id: editProd.category_id,
-				unit: editProd.unit || '',
-				spec: editProd.spec || '',
+				name: prod.name,
+				category_id: prod.category_id,
+				unit: prod.unit || '',
+				spec: prod.spec || '',
 				barcode: bcs[0] || '',
 				extras: bcs.slice(1)
 			};
 		} catch (e) {
+			if (seq !== editReqSeq) return;
 			showToast(e.message);
 			showEdit = false;
 		}

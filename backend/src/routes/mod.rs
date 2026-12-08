@@ -16,6 +16,26 @@ pub fn is_duplicate_key(e: &sqlx::Error) -> bool {
     matches!(e, sqlx::Error::Database(db) if db.code().as_deref() == Some("1062"))
 }
 
+/// 判断是否为 MySQL 外键约束失败（错误码 1452）；把"引用对象被并发删除"映射为 400 而非 500
+pub fn is_fk_violation(e: &sqlx::Error) -> bool {
+    matches!(e, sqlx::Error::Database(db) if db.code().as_deref() == Some("1452"))
+}
+
+/// 管理员变更互斥锁（MySQL 命名锁，连接级）：
+/// 用户删除/改角色绑定 admin 时，"全局至少保留一名管理员"的检查与写入必须串行化，
+/// 否则两个管理员并发互撤/对删可双双通过检查导致零管理员。
+/// 用法：`let _lock = acquire_admin_lock(&state.db).await?;` 持有至离开作用域（自动释放）。
+pub async fn acquire_admin_lock(db: &sqlx::mysql::MySqlPool) -> AppResult<sqlx::pool::PoolConnection<sqlx::mysql::MySql>> {
+    let mut conn = db.acquire().await?;
+    let locked: (Option<i8>,) = sqlx::query_as("SELECT GET_LOCK('erp_admin_change', 5)")
+        .fetch_one(&mut *conn)
+        .await?;
+    if locked.0 != Some(1) {
+        return Err(AppError::Internal("系统繁忙，请稍后重试".into()));
+    }
+    Ok(conn)
+}
+
 /// 构建应用路由
 pub fn router(state: AppState) -> Router {
     Router::new()
