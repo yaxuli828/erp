@@ -206,15 +206,17 @@
 	<div class="toast" role="alert">{toast}</div>
 {/if}
 
-<DataTable
-	columns={COLUMNS}
-	rows={paged}
-	storageKey="units"
-	colsPerm="btn:units:cols"
-	indexOffset={(page - 1) * pageSize}
-	emptyText="暂无单位"
-	renderCell={cell}
-/>
+<div class="list-wrap">
+	<DataTable
+		columns={COLUMNS}
+		rows={paged}
+		storageKey="units"
+		colsPerm="btn:units:cols"
+		indexOffset={(page - 1) * pageSize}
+		emptyText="暂无单位"
+		renderCell={cell}
+	/>
+</div>
 
 {#if pagerOk}
 	<div class="pager">
@@ -277,6 +279,10 @@
 	button.primary { background: #1677ff; border-color: #1677ff; color: #fff; }
 	button:disabled { opacity: 0.6; cursor: default; }
 	.pager { display: flex; align-items: center; gap: 0.8rem; margin-top: 0.8rem; font-size: 0.85rem; color: #666; }
+	/* 列表区域按视口高度动态固定，表格内部滚动（表头吸顶），分页条固定在列表下方 */
+	.list-wrap { height: calc(100vh - 260px); min-height: 300px; display: flex; flex-direction: column; }
+	.list-wrap :global(.table-card) { flex: 1; min-height: 0; overflow-y: auto; }
+	.list-wrap :global(thead th) { position: sticky; top: 0; z-index: 2; background: #fff; }
 	.pager select { padding: 0.3rem 0.5rem; border: 1px solid #ccc; border-radius: 4px; }
 	.pager button { padding: 0.3rem 0.7rem; border: 1px solid #d9d9d9; border-radius: 4px; background: #fff; cursor: pointer; }
 	.pager button:disabled { opacity: 0.5; cursor: default; }

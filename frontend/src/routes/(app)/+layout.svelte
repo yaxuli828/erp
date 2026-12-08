@@ -130,9 +130,11 @@
 		background: #001529;
 		color: #fff;
 		font-family: system-ui, sans-serif;
-		/* 顶部主菜单固定，不随页面滚动 */
-		position: sticky;
+		/* 顶部主菜单固定（脱离文档流），高度由 main 的 padding-top 预留 */
+		position: fixed;
 		top: 0;
+		left: 0;
+		right: 0;
 		z-index: 40;
 	}
 	.brand { font-weight: 700; margin-right: 0.5rem; align-self: center; }
@@ -151,7 +153,7 @@
 	.spacer { flex: 1; }
 	.who { font-size: 0.85rem; color: #ffffffb3; align-self: center; }
 	nav button { border: 1px solid #ffffff59; background: transparent; color: #fff; border-radius: 4px; padding: 0.25rem 0.7rem; cursor: pointer; align-self: center; }
-	main { padding: 1.5rem; font-family: system-ui, sans-serif; }
+	main { padding: 1.5rem; font-family: system-ui, sans-serif; padding-top: calc(1.5rem + 48px); }
 	.loading { padding: 3rem; text-align: center; color: #888; }
 	.denied { padding: 2rem; text-align: center; color: #888; }
 </style>

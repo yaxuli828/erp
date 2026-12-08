@@ -384,11 +384,11 @@
 	.search input:focus { outline: none; border-color: #1677ff; }
 	.search-btn { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); background: none; border: none; padding: 2px; cursor: pointer; color: #999; display: flex; align-items: center; }
 	.search-btn:hover { color: #1677ff; }
-	.split { display: flex; gap: 1rem; align-items: flex-start; }
-	.left-card { width: 320px; flex-shrink: 0; padding: 0.8rem; height: 480px; display: flex; flex-direction: column; }
+	.split { display: flex; gap: 1rem; align-items: stretch; height: calc(100vh - 210px); min-height: 360px; }
+	.left-card { width: 320px; flex-shrink: 0; padding: 0.8rem; display: flex; flex-direction: column; min-height: 0; }
 	.left-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.5rem; }
 	.cb-title { font-size: 0.85rem; color: #333; font-weight: 600; }
-	.tree { flex: 1; overflow-y: auto; }
+	.tree { flex: 1; overflow-y: auto; min-height: 0; }
 	.tnode.lv1 { margin-left: 0; }
 	.tnode.lv2 { margin-left: 12px; }
 	.tnode.lv3 { margin-left: 24px; }
@@ -401,7 +401,10 @@
 	.tacts button { padding: 0.05rem 0.35rem; font-size: 0.75rem; border: 1px solid #d9d9d9; border-radius: 3px; background: #fff; color: #1677ff; cursor: pointer; }
 	.tacts button.danger { color: #c0392b; }
 	.tacts button:hover { border-color: currentColor; }
-	.right-card { flex: 1; min-width: 0; }
+	.right-card { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+	/* 列表内部滚动：表头吸在卡片顶部，滚动条只在右侧列表内 */
+	.right-card :global(.table-card) { flex: 1; min-height: 0; overflow-y: auto; }
+	.right-card :global(thead th) { position: sticky; top: 0; z-index: 2; background: #fff; }
 	button { padding: 0.4rem 0.8rem; border: 1px solid #ccc; border-radius: 4px; background: #f5f5f5; cursor: pointer; }
 	button.primary { background: #1677ff; border-color: #1677ff; color: #fff; }
 	button.primary.small { padding: 0.25rem 0.6rem; font-size: 0.8rem; }

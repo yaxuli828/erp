@@ -503,11 +503,11 @@
 	.adddd::after { content: ''; position: absolute; top: 100%; left: 0; width: 100%; height: 2px; }
 	.dd-menu button { display: block; width: 100%; text-align: left; padding: 0.45rem 0.9rem; border: none; background: none; border-radius: 0; color: #333; }
 	.dd-menu button:hover { background: #f2f6ff; color: #1677ff; }
-	.split { display: flex; gap: 1rem; align-items: flex-start; }
-	.left-card { width: 240px; flex-shrink: 0; padding: 0.8rem; height: 480px; display: flex; flex-direction: column; }
-	.left-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.5rem; }
+	.split { display: flex; gap: 1rem; align-items: stretch; height: calc(100vh - 210px); min-height: 360px; }
+	.left-card { width: 240px; flex-shrink: 0; padding: 0.8rem; display: flex; flex-direction: column; min-height: 0; }
+	.left-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.5rem; flex-shrink: 0; }
 	.cb-title { font-size: 0.85rem; color: #333; font-weight: 600; }
-	.tree { flex: 1; overflow-y: auto; }
+	.tree { flex: 1; overflow-y: auto; min-height: 0; }
 	.tnode.lv1 { margin-left: 0; }
 	.tnode.lv2 { margin-left: 12px; }
 	.tnode.lv3 { margin-left: 24px; }
@@ -519,7 +519,10 @@
 	.tname { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; background: none; border: none; padding: 0; font: inherit; color: inherit; cursor: pointer; }
 	.tname:hover { color: #1677ff; }
 	.tname.all { font-weight: 600; }
-	.right-card { flex: 1; min-width: 0; }
+	.right-card { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+	/* 列表内部滚动：表头吸在卡片顶部，滚动条只在右侧列表内 */
+	.right-card :global(.table-card) { flex: 1; min-height: 0; overflow-y: auto; }
+	.right-card :global(thead th) { position: sticky; top: 0; z-index: 2; background: #fff; }
 	.codelink { background: none; border: none; padding: 0; color: #1677ff; text-decoration: underline; cursor: pointer; font: inherit; }
 	.codelink:hover { color: #4096ff; }
 	.tag { display: inline-block; padding: 0.05rem 0.45rem; border-radius: 3px; font-size: 0.78rem; }

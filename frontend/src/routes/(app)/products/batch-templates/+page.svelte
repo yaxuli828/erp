@@ -413,14 +413,16 @@
 	</div>
 </div>
 
-<DataTable
-	columns={COLUMNS}
-	rows={paged}
-	storageKey="batch_templates"
-	indexOffset={(page - 1) * pageSize}
-	emptyText="暂无模版"
-	renderCell={cell}
-/>
+<div class="list-wrap">
+	<DataTable
+		columns={COLUMNS}
+		rows={paged}
+		storageKey="batch_templates"
+		indexOffset={(page - 1) * pageSize}
+		emptyText="暂无模版"
+		renderCell={cell}
+	/>
+</div>
 
 <div class="pager">
 	<label>每页显示
@@ -562,6 +564,10 @@
 	.warn { color: #b45309; background: #fffbeb; border: 1px solid #fde68a; border-radius: 4px; padding: 0.4rem 0.7rem; font-size: 0.85rem; margin: -0.4rem 0 0.8rem; }
 	.tag { padding: 0.1rem 0.5rem; border-radius: 3px; background: #f0f0f0; font-size: 0.8rem; }
 	.pager { display: flex; align-items: center; gap: 0.8rem; margin-top: 0.8rem; font-size: 0.85rem; color: #666; }
+	/* 列表区域按视口高度动态固定，表格内部滚动（表头吸顶），分页条固定在列表下方 */
+	.list-wrap { height: calc(100vh - 260px); min-height: 300px; display: flex; flex-direction: column; }
+	.list-wrap :global(.table-card) { flex: 1; min-height: 0; overflow-y: auto; }
+	.list-wrap :global(thead th) { position: sticky; top: 0; z-index: 2; background: #fff; }
 	.pager select { padding: 0.3rem 0.5rem; border: 1px solid #d9d9d9; border-radius: 4px; }
 	.pager button { padding: 0.3rem 0.7rem; border: 1px solid #d9d9d9; border-radius: 4px; background: #fff; cursor: pointer; }
 	.pager button:disabled { opacity: 0.5; cursor: default; }
