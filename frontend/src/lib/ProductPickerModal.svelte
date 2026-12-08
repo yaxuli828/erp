@@ -228,7 +228,6 @@
 				<div class="left-card">
 					<div class="tree">
 						<div class="tnode lv0" class:sel={selectedId === 0}>
-							<span class="tspacer"></span>
 							<button type="button" class="tname all" onclick={() => selectCat({ id: 0 })}>全部分类</button>
 						</div>
 						{#each roots as r (r.id)}
@@ -359,8 +358,6 @@
 					{/if}
 				</svg>
 			</button>
-		{:else}
-			<span class="tspacer"></span>
 		{/if}
 		<button type="button" class="tname" onclick={() => selectCat(c)}>{c.name}</button>
 	</div>
@@ -400,7 +397,7 @@
 		flex-shrink: 0;
 	}
 
-	/* 上方：搜索 + 查看已选 */
+	/* 上方：搜索 + 查看已选；搜索样式与列表页一致（260px 输入框 + 右侧内嵌搜索按钮） */
 	.topbar {
 		display: flex;
 		gap: 0.75rem;
@@ -408,17 +405,9 @@
 		margin-bottom: 0.6rem;
 		flex-shrink: 0;
 	}
-	.search {
-		display: flex;
-		flex: 1;
-	}
-	.search input {
-		border: 1px solid #ccc;
-		border-right: none;
-		border-radius: 4px 0 0 4px;
-		padding: 0.35rem 0.5rem;
-		flex: 1;
-	}
+	.search { position: relative; display: flex; align-items: center; }
+	.search input { width: 260px; padding: 0.45rem 2.2rem 0.45rem 0.7rem; border: 1px solid #ccc; border-radius: 4px; }
+	.search input:focus { outline: none; border-color: #1677ff; }
 	/* 全局按钮风格对齐其它页面弹窗：灰底 #f5f5f5 / 主按钮 #1677ff 白字 */
 	button {
 		padding: 0.4rem 0.8rem;
@@ -436,19 +425,8 @@
 		opacity: 0.6;
 		cursor: default;
 	}
-	.search-btn {
-		padding: 0 0.6rem;
-		background: none;
-		border: 1px solid #ccc;
-		border-left: none;
-		border-radius: 0 4px 4px 0;
-		display: flex;
-		align-items: center;
-		color: #666;
-	}
-	.search-btn:hover {
-		color: #1677ff;
-	}
+	.search-btn { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); background: none; border: none; padding: 2px; cursor: pointer; color: #999; display: flex; align-items: center; }
+	.search-btn:hover { color: #1677ff; }
 	.sel-btn {
 		border: 1px solid #1677ff;
 		color: #1677ff;
@@ -476,14 +454,20 @@
 		overflow-y: auto;
 		padding: 0.5rem;
 	}
+	/* 与商品维护页树一致：行级阶梯缩进，加减号紧贴上级分类名 */
 	.tnode {
 		display: flex;
 		align-items: center;
-		gap: 2px;
+		gap: 0.4rem;
+		padding-top: 0.35rem;
+		padding-bottom: 0.35rem;
+		padding-right: 0.4rem;
+		font-size: 0.88rem;
+		color: #333;
 	}
-	.tnode.lv1 .tname { padding-left: 12px; }
-	.tnode.lv2 .tname { padding-left: 24px; }
-	.tnode.lv3 .tname { padding-left: 36px; }
+	.tnode.lv1 { margin-left: 0; }
+	.tnode.lv2 { margin-left: 12px; }
+	.tnode.lv3 { margin-left: 24px; }
 	.tname {
 		background: none;
 		border: none;
@@ -494,7 +478,7 @@
 	}
 	.tname:hover { background: #f2f6ff; }
 	.tnode.sel .tname { color: #1677ff; font-weight: 600; }
-	.ttoggle, .tspacer {
+	.ttoggle {
 		width: 18px;
 		height: 18px;
 		display: inline-flex;
@@ -502,10 +486,13 @@
 		justify-content: center;
 		border: none;
 		background: none;
-		color: #999;
+		color: #666;
 		padding: 0;
+		margin-right: 0;
 		cursor: pointer;
+		flex-shrink: 0;
 	}
+	.ttoggle:hover { color: #1677ff; }
 	.tname.all { font-weight: 600; }
 
 	.right-card {
