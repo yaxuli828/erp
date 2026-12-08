@@ -245,7 +245,7 @@
 						<table class="plist">
 							<thead>
 								<tr>
-									<th class="col-check">
+									<th class="col-check" style="width:5%">
 										<input
 											type="checkbox"
 											checked={allOnPage}
@@ -253,12 +253,13 @@
 											aria-label="全选本页"
 										/>
 									</th>
-									<th>编码</th>
-									<th>名称</th>
-									<th>单位</th>
-									<th>规格</th>
-									<th>分类</th>
-									<th></th>
+									<!-- 列宽百分比合计恰为 100%：fixed 布局下无富余空间可分配，列宽完全确定、不随内容抖动 -->
+									<th style="width:17%">编码</th>
+									<th style="width:29%">名称</th>
+									<th style="width:6%">单位</th>
+									<th style="width:13%">规格</th>
+									<th style="width:14%">分类</th>
+									<th style="width:16%"></th>
 								</tr>
 							</thead>
 							<tbody>
@@ -525,12 +526,16 @@
 		width: 100%;
 		border-collapse: collapse;
 		font-size: 0.9rem;
+		/* 固定列宽：切换分类/搜索/翻页时列宽不随内容抖动（与 DataTable fixed 模式同思路） */
+		table-layout: fixed;
 	}
 	.plist th, .plist td {
 		border-bottom: 1px solid #f0f0f0;
 		padding: 0.4rem 0.6rem;
 		text-align: left;
 		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
 	}
 	.plist th { background: #fafafa; font-weight: 600; position: sticky; top: 0; z-index: 1; }
 	.col-check { width: 36px; text-align: center; }
