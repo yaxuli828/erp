@@ -130,6 +130,10 @@
 		background: #001529;
 		color: #fff;
 		font-family: system-ui, sans-serif;
+		/* 顶部主菜单固定，不随页面滚动 */
+		position: sticky;
+		top: 0;
+		z-index: 40;
 	}
 	.brand { font-weight: 700; margin-right: 0.5rem; align-self: center; }
 	nav a { color: #ffffffb3; text-decoration: none; padding: 0.8rem 0.8rem; border-radius: 0; display: flex; align-items: center; }
