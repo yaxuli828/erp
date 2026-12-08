@@ -33,7 +33,7 @@
 	const COL_KEY = `erp_${storageKey}_columns_${currentUsername()}`;
 	const configCols = $derived(columns.filter((c) => !c.fixedLast));
 
-	// 合并已存配置与列定义：保留用户顺序，新增列追加，已删除列丢弃
+	// 合并已存配置与列定义：保留用户顺序，新增列按定义位置插入（相对其前邻列），已删除列丢弃
 	function initialCols() {
 		let stored = [];
 		try {
@@ -43,11 +43,23 @@
 				if (Array.isArray(parsed)) stored = parsed.filter((c) => columns.some((d) => d.key === c.key));
 			}
 		} catch {}
-		const storedKeys = new Set(stored.map((s) => s.key));
-		const merged = stored.filter((s) => configCols.some((d) => d.key === s.key))
+		const merged = stored
+			.filter((s) => configCols.some((d) => d.key === s.key))
 			.map((s) => ({ key: s.key, visible: s.visible !== false }));
 		for (const c of configCols) {
-			if (!storedKeys.has(c.key)) merged.push({ key: c.key, visible: true });
+			if (merged.some((m) => m.key === c.key)) continue;
+			// 插入到已存顺序中"其前邻列"之后；找不到前邻则直接追加（首列即新列的场景）
+			const idx = configCols.indexOf(c);
+			let at = -1;
+			for (let j = idx - 1; j >= 0; j--) {
+				const pos = merged.findIndex((m) => m.key === configCols[j].key);
+				if (pos !== -1) {
+					at = pos + 1;
+					break;
+				}
+			}
+			if (at === -1) merged.push({ key: c.key, visible: true });
+			else merged.splice(at, 0, { key: c.key, visible: true });
 		}
 		return merged;
 	}

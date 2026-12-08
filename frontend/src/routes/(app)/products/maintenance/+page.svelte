@@ -249,14 +249,15 @@
 	// 固定列宽后切换左侧分类/搜索时列宽不再随内容抖动
 	const PROD_COLUMNS = [
 		{ key: 'code', label: '商品编码', width: '9%' },
-		{ key: 'name', label: '商品名称', width: '14%' },
+		{ key: 'name', label: '商品名称', width: '12%' },
 		{ key: 'category_name', label: '分类', width: '8%' },
 		{ key: 'product_type', label: '类型', width: '6%' },
 		{ key: 'unit', label: '基本单位', width: '5%' },
-		{ key: 'spec', label: '规格', width: '8%' },
-		{ key: 'barcode', label: '条码', width: '10%' },
+		{ key: 'spec', label: '规格', width: '7%' },
+		{ key: 'brand', label: '品牌', width: '5%' },
+		{ key: 'barcode', label: '条码', width: '9%' },
 		{ key: 'created_by', label: '建立人', width: '6%' },
-		{ key: 'created_at', label: '建立时间', width: '12%' },
+		{ key: 'created_at', label: '建立时间', width: '11%' },
 		{ key: 'updated_by', label: '修改人', width: '6%' },
 		{ key: 'updated_at', label: '最后修改时间', width: '12%' }
 	];
@@ -278,6 +279,7 @@
 	{:else if col.key === 'category_name'}{row.category_name || '-'}
 	{:else if col.key === 'unit'}{row.unit || '-'}
 	{:else if col.key === 'spec'}{row.spec || '-'}
+	{:else if col.key === 'brand'}{row.brand || '-'}
 	{:else if col.key === 'barcode'}
 		{row.barcode || '-'}
 		{#if row.extra_count > 0}<span class="bc-more" title="另有 {row.extra_count} 条附加条码">+{row.extra_count}</span>{/if}
