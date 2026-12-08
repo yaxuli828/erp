@@ -404,7 +404,8 @@
 	.tacts button:hover { border-color: currentColor; }
 	.right-card { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 	/* 列表内部滚动：表头吸在卡片顶部，滚动条只在右侧列表内 */
-	.right-card :global(.table-card) { flex: 1; min-height: 0; overflow-y: auto; }
+	.right-card :global(.table-card) { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+	.right-card :global(.table-scroll) { flex: 1; min-height: 0; overflow-y: auto; }
 	.right-card :global(thead th) { position: sticky; top: 0; z-index: 2; background: #fff; }
 	button { padding: 0.4rem 0.8rem; border: 1px solid #ccc; border-radius: 4px; background: #f5f5f5; cursor: pointer; }
 	button.primary { background: #1677ff; border-color: #1677ff; color: #fff; }

@@ -93,34 +93,36 @@
 			</svg>
 		</button>
 	{/if}
-	<table>
-		<thead>
-			<tr>
-				{#if showIndex}<th>序号</th>{/if}
-				{#each shownCols as col (col.key)}
-					<th>{col.label}</th>
-				{/each}
-				{#if opsCol && hasRows}<th>操作</th>{/if}
-			</tr>
-		</thead>
-		<tbody>
-			{#if hasRows}
-				{#each rows as row, i (row.id)}
-					<tr>
-						{#if showIndex}<td>{indexOffset + i + 1}</td>{/if}
-						{#each shownCols as col (col.key)}
-							<td>{@render renderCell({ row, col })}</td>
-						{/each}
-						{#if opsCol}
-							<td class="ops">{@render renderCell({ row, col: opsCol })}</td>
-						{/if}
-					</tr>
-				{/each}
-			{:else}
-				<tr><td colspan={shownCols.length + (opsCol ? 1 : 0) + (showIndex ? 1 : 0)} class="muted">{emptyText}</td></tr>
-			{/if}
-		</tbody>
-	</table>
+	<div class="table-scroll">
+		<table>
+			<thead>
+				<tr>
+					{#if showIndex}<th>序号</th>{/if}
+					{#each shownCols as col (col.key)}
+						<th>{col.label}</th>
+					{/each}
+					{#if opsCol && hasRows}<th>操作</th>{/if}
+				</tr>
+			</thead>
+			<tbody>
+				{#if hasRows}
+					{#each rows as row, i (row.id)}
+						<tr>
+							{#if showIndex}<td>{indexOffset + i + 1}</td>{/if}
+							{#each shownCols as col (col.key)}
+								<td>{@render renderCell({ row, col })}</td>
+							{/each}
+							{#if opsCol}
+								<td class="ops">{@render renderCell({ row, col: opsCol })}</td>
+							{/if}
+						</tr>
+					{/each}
+				{:else}
+					<tr><td colspan={shownCols.length + (opsCol ? 1 : 0) + (showIndex ? 1 : 0)} class="muted">{emptyText}</td></tr>
+				{/if}
+			</tbody>
+		</table>
+	</div>
 </div>
 
 {#if showCols}
@@ -154,7 +156,9 @@
 {/if}
 
 <style>
-	.table-card { background: #fff; border-radius: 8px; box-shadow: 0 1px 4px rgb(0 0 0 / 0.06); overflow-x: auto; position: relative; }
+	.table-card { background: #fff; border-radius: 8px; box-shadow: 0 1px 4px rgb(0 0 0 / 0.06); position: relative; }
+	/* 横向溢出滚动放在内层，保证齿轮按钮固定在卡片右上角、不随表格滚走 */
+	.table-scroll { overflow-x: auto; }
 	.with-gear thead th:last-child { padding-right: 2.4rem; }
 	.gear-btn { position: absolute; top: 0.55rem; right: 0.6rem; background: #f5f7fa; border: none; padding: 2px; cursor: pointer; color: #999; display: inline-flex; z-index: 2; }
 	.gear-btn:hover { color: #1677ff; }

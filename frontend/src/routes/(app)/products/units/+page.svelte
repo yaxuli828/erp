@@ -281,7 +281,8 @@
 	.pager { display: flex; align-items: center; gap: 0.8rem; margin-top: 0.8rem; font-size: 0.85rem; color: #666; }
 	/* 列表区域按视口高度动态固定，表格内部滚动（表头吸顶），分页条固定在列表下方 */
 	.list-wrap { height: calc(100vh - 260px); min-height: 300px; display: flex; flex-direction: column; }
-	.list-wrap :global(.table-card) { flex: 1; min-height: 0; overflow-y: auto; }
+	.list-wrap :global(.table-card) { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+	.list-wrap :global(.table-scroll) { flex: 1; min-height: 0; overflow-y: auto; }
 	.list-wrap :global(thead th) { position: sticky; top: 0; z-index: 2; background: #fff; }
 	.pager select { padding: 0.3rem 0.5rem; border: 1px solid #ccc; border-radius: 4px; }
 	.pager button { padding: 0.3rem 0.7rem; border: 1px solid #d9d9d9; border-radius: 4px; background: #fff; cursor: pointer; }
