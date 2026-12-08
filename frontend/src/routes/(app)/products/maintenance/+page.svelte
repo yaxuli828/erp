@@ -3,6 +3,7 @@
 	import { session } from '$lib/session.svelte.js';
 	import DataTable from '$lib/DataTable.svelte';
 	import Combobox from '$lib/Combobox.svelte';
+	import CategoryTreeSelect from '$lib/CategoryTreeSelect.svelte';
 
 	let cats = $state([]);
 	let products = $state([]);
@@ -36,16 +37,6 @@
 	let editForm = $state({ name: '', category_id: 0, unit: '', spec: '', barcode: '', extras: [] });
 	let editSaving = $state(false);
 
-	// 商品只能挂三级分类：弹窗的分类选择展示完整树状层级（缩进），一/二级灰色不可选
-	// 存量商品可能挂在非三级分类（历史数据）：编辑回显时需要其名称，故 disabled 项也提供 text
-	const catItems = $derived(
-		tree.map((c) => ({
-			value: c.id,
-			label: '　'.repeat(c.level - 1) + c.name,
-			text: c.name,
-			disabled: c.level !== 3
-		}))
-	);
 	const unitItems = $derived(
 		units
 			.filter((u) => u.unit_type === (addType === 'weight' ? 'weight' : 'count'))
@@ -118,7 +109,9 @@
 
 	function startAdd(type) {
 		addType = type;
-		addForm = { name: '', category_id: selectedId, unit: '', spec: '', barcode: '', extras: [] };
+		// 左侧树当前选中的一/二级分类不可挂商品：仅当选中项是三级分类时才预填
+		const sel = cats.find((c) => c.id === selectedId);
+		addForm = { name: '', category_id: sel && sel.level === 3 ? selectedId : 0, unit: '', spec: '', barcode: '', extras: [] };
 		showAdd = true;
 		// 单位下拉需要单位数据；无 menu:units 权限时降级为手输
 		loadUnits();
@@ -410,7 +403,7 @@
 					</label>
 					<label>商品名称 *<input bind:value={editForm.name} autocomplete="off" /></label>
 					<label>所属分类 *
-						<Combobox items={catItems} bind:value={editForm.category_id} placeholder="搜索并选择分类" />
+						<CategoryTreeSelect cats={tree} bind:value={editForm.category_id} placeholder="选择分类（仅三级可选）" />
 					</label>
 					<label>基本单位 *
 						{#if unitsOk}
@@ -453,7 +446,7 @@
 			<form onsubmit={(e) => { e.preventDefault(); saveAdd(); }}>
 				<label>商品名称 *<input bind:value={addForm.name} autocomplete="off" /></label>
 				<label>所属分类 *
-					<Combobox items={catItems} bind:value={addForm.category_id} placeholder="搜索并选择分类" />
+					<CategoryTreeSelect cats={tree} bind:value={addForm.category_id} placeholder="选择分类（仅三级可选）" />
 				</label>
 				<label>基本单位 *
 					{#if unitsOk}
