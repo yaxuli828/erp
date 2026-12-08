@@ -1,5 +1,4 @@
 <script>
-	import { goto } from '$app/navigation';
 	import { api } from '$lib/api';
 	import { session } from '$lib/session.svelte.js';
 	import DataTable from '$lib/DataTable.svelte';
@@ -25,13 +24,47 @@
 		toastTimer = setTimeout(() => (toast = ''), 2500);
 	}
 
+	// 后端长度校验按 UTF-8 字节计（VARCHAR 字节上限、bcrypt 72 字节截断），
+	// HTML maxlength 按字符计，中文会漏放——前端统一用字节口径预检
+	const byteLen = (s) => new TextEncoder().encode(s).length;
+
+	// 角色列表是否加载成功：失败（或尚未加载完成）时一律视为不可用。
+	// 初始值必须为 false——load() 先 users 后 roles，若初始 true，
+	// roles 响应慢的窗口期编辑保存会发送空 role_ids 误清用户已有角色
+	let rolesOk = $state(false);
+	// 用户是否手动改动过角色复选框：改动后不再自动重算 role_ids
+	let rolesTouched = $state(false);
+
+	// 弹窗打开早于 roles 就绪的残余竞态兜底：startEditUser 对空 roles 求值会得到
+	// role_ids: []，roles 到达后若直接保存仍会发送空集误清用户已有角色。
+	// 这里在编辑弹窗打开且 roles 就绪后，用该用户现有角色重算勾选；
+	// 用户一旦手动勾选过（rolesTouched）则尊重其操作不再覆盖。
+	$effect(() => {
+		if (!showUser || !userEditId || !rolesOk || rolesTouched) return;
+		const u = users.find((x) => x.id === userEditId);
+		if (!u) return;
+		userForm.role_ids = roles.filter((r) => u.roles.includes(r.code)).map((r) => r.id);
+	});
+
 	async function load() {
+		// 用户与角色分开请求：账号可能仅有用户菜单权限（无 menu:permission:roles），
+		// Promise.all 耦合会让角色接口 403 拖垮整页用户列表
 		try {
-			[users, roles] = await Promise.all([api('/api/users'), api('/api/roles')]);
+			users = await api('/api/users');
+			error = '';
 		} catch (e) {
-			// 401 由 api.js 统一跳转登录页；403 回首页
-			if (e.status === 403) await goto('/');
-			else error = e.message;
+			// 401 由 api.js 统一跳转登录页。
+			// 403 不能回跳首页：守卫会把无首页权限的用户弹回本页，形成无限重定向；改为页内提示
+			error = e.status === 403 ? '没有查看用户列表的权限，请联系管理员开通' : e.message;
+			return;
+		}
+		try {
+			roles = await api('/api/roles');
+			rolesOk = true;
+		} catch (e) {
+			roles = [];
+			rolesOk = false;
+			error = e.status === 403 ? '没有查看角色列表的权限（menu:permission:roles），角色分配不可用' : e.message;
 		}
 	}
 
@@ -48,6 +81,11 @@
 	let pageSize = $state(100);
 	const totalPages = $derived(Math.max(1, Math.ceil(filteredUsers.length / pageSize)));
 	const paged = $derived(filteredUsers.slice((page - 1) * pageSize, page * pageSize));
+
+	// 删除/导入后列表变短时钳制页码，防止停在越界页显示空白
+	$effect(() => {
+		if (page > totalPages) page = totalPages;
+	});
 
 	function doSearch() {
 		applied = query;
@@ -86,20 +124,30 @@
 				}
 				continue;
 			}
-			if (password.length < 6) {
+			if (byteLen(password) < 6) {
 				const msg = `第 ${i + 1} 行：密码至少 6 位`;
 				out.errors.push(msg);
 				out.problems.push({ rowNo: i + 1, cols, reason: msg });
 				continue;
 			}
-			if (seen.has(username)) {
+			// 与后端同口径预检：用户名/显示名按字符（码点，对齐 Rust chars().count()），密码按字节（bcrypt 72 字节截断）
+			if ([...username].length > 64 || [...display].length > 64 || byteLen(password) > 72) {
+				const msg = `第 ${i + 1} 行：字段超长（用户名/显示名最多 64 位、密码最多 72 位）`;
+				out.errors.push(msg);
+				out.problems.push({ rowNo: i + 1, cols, reason: msg });
+				continue;
+			}
+			// 文件内/库内重复均按大小写不敏感判定（对齐后端 to_lowercase 去重与 ci 唯一键），
+			// 否则 "ABC"/"abc" 通过前端预检、提交后才被后端判失败
+			const lkey = username.toLowerCase();
+			if (seen.has(lkey)) {
 				const msg = `第 ${i + 1} 行：用户名「${username}」在文件内重复`;
 				out.errors.push(msg);
 				out.problems.push({ rowNo: i + 1, cols, reason: msg });
 				continue;
 			}
-			seen.add(username);
-			if (existing.has(username)) {
+			seen.add(lkey);
+			if (existing.has(lkey)) {
 				const msg = `第 ${i + 1} 行：用户名「${username}」已存在`;
 				out.errors.push(msg);
 				out.problems.push({ rowNo: i + 1, cols, reason: msg });
@@ -110,10 +158,11 @@
 		return out;
 	}
 
-	async function submitUsers(items) {
+	async function submitUsers(items, opts = {}) {
 		const r = await api('/api/users/import', {
 			method: 'POST',
-			body: JSON.stringify({ items })
+			body: JSON.stringify({ items }),
+			...opts
 		});
 		await load();
 		return r;
@@ -121,12 +170,14 @@
 
 	function startCreateUser() {
 		userEditId = 0;
+		rolesTouched = false;
 		userForm = { username: '', password: '', display_name: '', role_ids: [] };
 		showUser = true;
 	}
 
 	function startEditUser(u) {
 		userEditId = u.id;
+		rolesTouched = false;
 		const ids = roles.filter((r) => u.roles.includes(r.code)).map((r) => r.id);
 		userForm = {
 			username: u.username,
@@ -143,8 +194,19 @@
 	}
 
 	async function saveUser() {
+		// 按钮 disabled 不阻断回车触发的隐式提交，守卫防重复请求
+		if (saving) return;
 		if (!userForm.username.trim()) {
 			showToast('用户名不能为空');
+			return;
+		}
+		// 与后端同口径预检：用户名/显示名按码点（对齐 Rust chars().count()），密码按字节
+		if ([...userForm.username.trim()].length > 64) {
+			showToast('用户名最长 64 位');
+			return;
+		}
+		if ([...userForm.display_name.trim()].length > 64) {
+			showToast('显示名最长 64 位');
 			return;
 		}
 		if (!userEditId) {
@@ -152,19 +214,42 @@
 				showToast('密码不能为空');
 				return;
 			}
-			if (userForm.password.length < 6) {
+			if (byteLen(userForm.password.trim()) < 6) {
 				showToast('密码至少 6 位');
+				return;
+			}
+			if (byteLen(userForm.password) > 72) {
+				showToast('密码最长 72 位');
+				return;
+			}
+		} else if (userForm.password) {
+			// 编辑改密同样校验，避免提交后才被后端 400
+			// （后端 update 走 check_password_len：trim 后 ≥6、原始 ≤72 字节）
+			if (byteLen(userForm.password.trim()) < 6) {
+				showToast('密码至少 6 位');
+				return;
+			}
+			if (byteLen(userForm.password) > 72) {
+				showToast('密码最长 72 位');
 				return;
 			}
 		}
 		saving = true;
 		try {
 			if (userEditId) {
-				const body = { display_name: userForm.display_name, role_ids: userForm.role_ids };
+				// 角色加载失败时不发送 role_ids：后端 Option 字段不传即不改，
+				// 避免用空选择误清用户已有角色
+				const body = { display_name: userForm.display_name };
+				if (rolesOk) body.role_ids = userForm.role_ids;
 				if (userForm.password) body.password = userForm.password;
 				await api(`/api/users/${userEditId}`, { method: 'PUT', body: JSON.stringify(body) });
 				showToast('用户已更新');
 			} else {
+				// 角色列表不可用时拦截新建：否则会静默创建无任何角色的用户
+				if (!rolesOk) {
+					showToast('角色列表不可用，无法为新用户分配角色；请先开通 menu:permission:roles 权限');
+					return;
+				}
 				await api('/api/users', {
 					method: 'POST',
 					body: JSON.stringify({
@@ -185,13 +270,19 @@
 		}
 	}
 
+	let userDeleting = false;
 	async function deleteUser(u) {
+		// 在途守卫：请求期间双击会让第二个 DELETE 返回 404，假错误提示覆盖成功提示
+		if (userDeleting) return;
+		userDeleting = true;
 		try {
 			await api(`/api/users/${u.id}`, { method: 'DELETE' });
 			showToast('用户已删除');
 			await load();
 		} catch (e) {
 			showToast(e.message);
+		} finally {
+			userDeleting = false;
 		}
 	}
 
@@ -285,7 +376,7 @@
 		example={[['zhangsan', '123456', '张三', '']]}
 		templateName="用户导入模板.xlsx"
 		problemName="问题数据-用户导入.xlsx"
-		existing={new Set(users.map((u) => u.username))}
+		existing={new Set(users.map((u) => u.username.toLowerCase()))}
 		validate={validateUsers}
 		submit={submitUsers}
 		onclose={() => (showImport = false)}
@@ -293,7 +384,7 @@
 {/if}
 
 {#if showUser}
-	<div class="overlay" onclick={closeUser}>
+	<div class="overlay" onclick={closeUser} ondragover={(e) => e.preventDefault()} ondrop={(e) => e.preventDefault()}>
 		<div class="modal" role="dialog" aria-modal="true" onclick={(e) => e.stopPropagation()}>
 			{#if toast}<div class="toast" role="alert">{toast}</div>{/if}
 			<h2>{userEditId ? '编辑用户' : '新增用户'}</h2>
@@ -303,11 +394,13 @@
 				<label>显示名<input bind:value={userForm.display_name} autocomplete="off" /></label>
 				<div class="cb-group">
 					<span class="cb-title">角色</span>
+					{#if !rolesOk}<p class="error">{userEditId ? '角色列表不可用，保存时不会改动该用户已有角色' : '角色列表不可用，无法新建用户；请联系管理员开通 menu:permission:roles'}</p>{/if}
 					<div class="cb-grid">
 					{#each roles as r (r.id)}
 						<label class="cb">
 							<input type="checkbox" checked={userForm.role_ids.includes(r.id)}
 								onchange={() => {
+									rolesTouched = true;
 									userForm.role_ids = userForm.role_ids.includes(r.id)
 										? userForm.role_ids.filter((x) => x !== r.id)
 										: [...userForm.role_ids, r.id];

@@ -43,9 +43,18 @@ export async function api(path, options = {}) {
 	if (token) headers.Authorization = `Bearer ${token}`;
 	const { signal, timeout, ...rest } = options;
 
-	// 超时与调用方 signal 合并
+	// 调用方传入已中止的 signal：直接拒绝，不再发出请求
+	// （addEventListener 对已 aborted 的信号不会触发回调，请求将无法取消）
+	if (signal?.aborted) throw signal.reason;
+
+	// 超时与调用方 signal 合并；需区分两种 abort 来源：
+	// 超时（本函数定时器触发）报超时文案，调用方主动取消则原样透传其信号/原因
 	const ctrl = new AbortController();
-	const timer = setTimeout(() => ctrl.abort(), timeout ?? API_TIMEOUT_MS);
+	let timedOut = false;
+	const timer = setTimeout(() => {
+		timedOut = true;
+		ctrl.abort();
+	}, timeout ?? API_TIMEOUT_MS);
 	const onAbort = () => ctrl.abort();
 	signal?.addEventListener('abort', onAbort);
 
@@ -53,7 +62,11 @@ export async function api(path, options = {}) {
 	try {
 		res = await fetch(path, { ...rest, headers, signal: ctrl.signal });
 	} catch (e) {
-		if (ctrl.signal.aborted) throw new Error('请求超时，请稍后重试');
+		if (ctrl.signal.aborted) {
+			if (timedOut) throw new Error('请求超时，请稍后重试');
+			// 调用方主动取消：透传外部信号的中止原因，不报超时
+			throw signal?.reason ?? e;
+		}
 		throw e;
 	} finally {
 		clearTimeout(timer);

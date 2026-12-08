@@ -20,3 +20,5 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 bcrypt = "0.15"
 jsonwebtoken = "9"
+unicode-normalization = "0.1"
+unicode-general-category = "1.1.0"

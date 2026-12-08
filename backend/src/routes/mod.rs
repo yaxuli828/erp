@@ -21,19 +21,61 @@ pub fn is_fk_violation(e: &sqlx::Error) -> bool {
     matches!(e, sqlx::Error::Database(db) if db.code().as_deref() == Some("1452"))
 }
 
-/// 管理员变更互斥锁（MySQL 命名锁，连接级）：
+/// 判断是否为 MySQL 死锁（1213）或锁等待超时（1205）：
+/// InnoDB 已自动回滚受害事务，数据无损；映射为"可重试"提示而非笼统的数据库 500
+pub fn is_deadlock(e: &sqlx::Error) -> bool {
+    matches!(
+        e,
+        sqlx::Error::Database(db) if matches!(db.code().as_deref(), Some("1213") | Some("1205"))
+    )
+}
+
+/// 管理员变更互斥锁的锁名
+pub const ADMIN_LOCK_KEY: &str = "erp_admin_change";
+
+/// 管理员变更互斥锁（MySQL 命名锁，会话级）：
 /// 用户删除/改角色绑定 admin 时，"全局至少保留一名管理员"的检查与写入必须串行化，
 /// 否则两个管理员并发互撤/对删可双双通过检查导致零管理员。
-/// 用法：`let _lock = acquire_admin_lock(&state.db).await?;` 持有至离开作用域（自动释放）。
-pub async fn acquire_admin_lock(db: &sqlx::mysql::MySqlPool) -> AppResult<sqlx::pool::PoolConnection<sqlx::mysql::MySql>> {
-    let mut conn = db.acquire().await?;
-    let locked: (Option<i8>,) = sqlx::query_as("SELECT GET_LOCK('erp_admin_change', 5)")
-        .fetch_one(&mut *conn)
-        .await?;
-    if locked.0 != Some(1) {
-        return Err(AppError::Internal("系统繁忙，请稍后重试".into()));
+///
+/// 重要：命名锁归属于数据库会话而不是 Rust 对象——连接归还连接池时锁不会释放，
+/// sqlx 归还连接也不执行任何钩子。因此必须在临界区结束前显式调用 `release()`，
+/// 绝不能依赖作用域结束 drop"自动释放"（那会把持锁会话带回池中造成锁泄漏）。
+///
+/// 推荐用法：取锁后把临界区逻辑放进内层 async 块，块返回后无条件 release 再回传结果：
+/// ```ignore
+/// let lock = AdminLock::acquire(&state.db).await?;
+/// let res: AppResult<T> = async { /* 临界区，可自由使用 ? 提前返回 */ }.await;
+/// lock.release().await;
+/// res
+/// ```
+pub struct AdminLock {
+    conn: sqlx::pool::PoolConnection<sqlx::mysql::MySql>,
+}
+
+impl AdminLock {
+    /// 取管理员变更锁（最多等待 5 秒，超时返回 500"系统繁忙"）
+    pub async fn acquire(db: &sqlx::mysql::MySqlPool) -> AppResult<Self> {
+        let mut conn = db.acquire().await?;
+        let locked: (Option<i8>,) = sqlx::query_as(&format!("SELECT GET_LOCK('{ADMIN_LOCK_KEY}', 5)"))
+            .fetch_one(&mut *conn)
+            .await?;
+        if locked.0 != Some(1) {
+            return Err(AppError::Internal("系统繁忙，请稍后重试".into()));
+        }
+        Ok(Self { conn })
     }
-    Ok(conn)
+
+    /// 显式释放（必须在 acquire 的同一连接上执行）。
+    /// 释放失败仅告警：该连接会被池回收（idle_timeout），锁随会话销毁，不会永久泄漏。
+    pub async fn release(&mut self) {
+        let res: Result<(Option<i8>,), sqlx::Error> =
+            sqlx::query_as(&format!("SELECT RELEASE_LOCK('{ADMIN_LOCK_KEY}')"))
+                .fetch_one(&mut *self.conn)
+                .await;
+        if !matches!(res, Ok((Some(1),))) {
+            tracing::warn!("管理员锁释放异常（连接将归还池，锁随会话最终回收）: {res:?}");
+        }
+    }
 }
 
 /// 构建应用路由

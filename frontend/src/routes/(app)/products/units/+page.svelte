@@ -1,5 +1,4 @@
 <script>
-	import { goto } from '$app/navigation';
 	import { api } from '$lib/api';
 	import { session } from '$lib/session.svelte.js';
 	import DataTable from '$lib/DataTable.svelte';
@@ -59,13 +58,19 @@
 	const paged = $derived(pagerOk ? visible.slice((page - 1) * pageSize, page * pageSize) : visible);
 	const totalPages = $derived(Math.max(1, Math.ceil(visible.length / pageSize)));
 
+	// 删除/导入后列表变短时钳制页码，防止停在越界页显示空白
+	$effect(() => {
+		if (page > totalPages) page = totalPages;
+	});
+
 	async function load() {
 		try {
 			list = await api('/api/units');
+			error = '';
 		} catch (e) {
-			// 401 由 api.js 统一跳转登录页；403 回首页
-			if (e.status === 403) await goto('/');
-			else error = e.message;
+			// 401 由 api.js 统一跳转登录页；403 不回跳首页
+			// （守卫可能把无首页权限的用户弹回本页形成死循环），改为页内提示
+			error = e.status === 403 ? '没有查看单位的权限，请联系管理员开通' : e.message;
 		}
 	}
 
@@ -87,6 +92,8 @@
 	}
 
 	async function save() {
+		// 按钮 disabled 不阻断回车触发的隐式提交，守卫防重复请求
+		if (saving) return;
 		if (!form.name.trim()) {
 			showToast('名称不能为空');
 			return;
@@ -105,12 +112,18 @@
 		}
 	}
 
+	let unitDeleting = false;
 	async function remove(u) {
+		// 在途守卫：请求期间双击会让第二个 DELETE 返回 404，假错误提示覆盖成功提示
+		if (unitDeleting) return;
+		unitDeleting = true;
 		try {
 			await api(`/api/units/${u.id}`, { method: 'DELETE' });
 			await load();
 		} catch (e) {
 			showToast(e.message);
+		} finally {
+			unitDeleting = false;
 		}
 	}
 
@@ -119,10 +132,11 @@
 		return { items: r.items, errors: r.errors, warnings: r.warnings, problems: r.problems };
 	}
 
-	async function submitUnits(items) {
+	async function submitUnits(items, opts = {}) {
 		const r = await api('/api/units/import', {
 			method: 'POST',
-			body: JSON.stringify({ items })
+			body: JSON.stringify({ items }),
+			...opts
 		});
 		await load();
 		return r;
@@ -224,7 +238,7 @@
 		]}
 		templateName="单位导入模板.xlsx"
 		problemName="问题数据-单位导入.xlsx"
-		existing={new Set(list.map((u) => u.name))}
+		existing={new Set(list.map((u) => u.name.toLowerCase()))}
 		validate={validateUnits}
 		submit={submitUnits}
 		onclose={() => (showImport = false)}
@@ -232,7 +246,7 @@
 {/if}
 
 {#if showForm}
-	<div class="overlay" onclick={closeForm}>
+	<div class="overlay" onclick={closeForm} ondragover={(e) => e.preventDefault()} ondrop={(e) => e.preventDefault()}>
 		<div class="modal" role="dialog" aria-modal="true" onclick={(e) => e.stopPropagation()}>
 			{#if toast}<div class="toast" role="alert">{toast}</div>{/if}
 			<h2>{editId ? '编辑单位' : '新增单位'}</h2>

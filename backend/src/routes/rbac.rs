@@ -182,6 +182,17 @@ async fn create_role(
     if code.is_empty() || name.is_empty() {
         return Err(AppError::BadRequest("编码和名称不能为空".into()));
     }
+    // 表结构 roles.code/name VARCHAR(64)、remark VARCHAR(255)：
+    // 超长先 400，避免 MySQL 1406 变 500
+    if code.chars().count() > 64 {
+        return Err(AppError::BadRequest("编码最长 64 位".into()));
+    }
+    if name.chars().count() > 64 {
+        return Err(AppError::BadRequest("名称最长 64 位".into()));
+    }
+    if p.remark.as_deref().unwrap_or("").chars().count() > 255 {
+        return Err(AppError::BadRequest("备注最长 255 位".into()));
+    }
     let exists: Option<(i64,)> = sqlx::query_as("SELECT id FROM roles WHERE code = ?")
         .bind(&code)
         .fetch_optional(&state.db)
@@ -225,6 +236,13 @@ async fn update_role(
     let name = p.name.trim().to_string();
     if name.is_empty() {
         return Err(AppError::BadRequest("名称不能为空".into()));
+    }
+    // 与 create_role 同口径：roles.name VARCHAR(64)、remark VARCHAR(255)，超长先 400
+    if name.chars().count() > 64 {
+        return Err(AppError::BadRequest("名称最长 64 位".into()));
+    }
+    if p.remark.as_deref().unwrap_or("").chars().count() > 255 {
+        return Err(AppError::BadRequest("备注最长 255 位".into()));
     }
     sqlx::query("UPDATE roles SET name = ?, remark = ?, updated_by = ? WHERE id = ?")
         .bind(&name)
@@ -303,7 +321,9 @@ async fn set_role_perms(
 ) -> AppResult<Json<Value>> {
     require_perm(&auth, &state.db, "btn:permission:update").await?;
     let role = get_role(&state.db, id).await?;
-    if role.code == "admin" {
+    // 大小写不敏感判定 admin（与 load_user_perms 的 ci 排序规则口径一致，
+    // 防库中出现 code 大小写变体时绕过"admin 无需配置"守卫）
+    if role.code.eq_ignore_ascii_case("admin") {
         return Err(AppError::Forbidden("admin 角色拥有全部权限，无需配置".into()));
     }
 

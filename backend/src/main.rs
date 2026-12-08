@@ -40,6 +40,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 .split(',')
                 .filter_map(|s| s.trim().parse().ok())
                 .collect();
+            // 配置了但全部条目解析失败：AllowOrigin::list(空) 会拒绝一切跨域且无告警，
+            // 前端整体不可用极难排查——视为配置错误，启动即退出
+            if list.is_empty() {
+                eprintln!("致命错误：CORS_ORIGIN 已配置但无任何合法 Origin（条目格式须为 http(s)://host[:port]）: {origins:?}");
+                std::process::exit(1);
+            }
             CorsLayer::new()
                 .allow_origin(AllowOrigin::list(list))
                 .allow_methods(Any)

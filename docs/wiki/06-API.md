@@ -16,14 +16,14 @@ Base URL：`http://localhost:8080`（前端 dev 经 Vite 代理 `/api`）。
 
 | 方法 | 路径 | 鉴权 | 说明 |
 |---|---|---|---|
-| GET | `/api/health` | 无 | 200 `{status:"ok",database:"up"}`；数据库不可达 503 `{status:"degraded",database:"down"}` |
+| GET | `/api/health` | 无 | 200 `{status:"ok",database:"up"}`；数据库不可达 503 `{status:"degraded",database:"down"}`（**双端均实际探库** `SELECT 1`，错误细节只写日志） |
 
 ## 认证 `/api/auth`
 
 | 方法 | 路径 | 鉴权 | 说明 |
 |---|---|---|---|
 | GET | `/api/auth/bootstrap` | 无 | `{needs_init: bool}`——库中无用户时为 true |
-| POST | `/api/auth/register` | 仅初始 | `{username, password(≥6), display_name?}`；已有用户 403；成功返回 token + UserInfo，首用户为 admin |
+| POST | `/api/auth/register` | 仅初始 | `{username, password, display_name?}`；已有用户 403；成功返回 token + UserInfo，首用户为 admin。**校验与 users 同口径**：用户名非空且 ≤64、密码 trim 后 ≥6 且原始串 ≤72（字节口径，与 `check_password_len` 一致——不 trim 会形成"可注册但同密码维护被拒"分叉）、显示名 ≤64，违规 400（Node 端同步实现）。password 必须为字符串：非字符串（数字/对象等）Node 与 Rust 均按 4xx 拒绝，不得触发 5xx。UserInfo 与 login/me 同口径按库推导 roles/permissions/is_admin（查库失败降级返回空权限 + 日志告警，不 500）；Node 端 INSERT users + 绑定角色 + 回包在同一事务（失败整体回滚） |
 | POST | `/api/auth/login` | 无 | `{username, password}` → `{token, user: UserInfo}`；凭据错误 401；失败过多 429（限速） |
 | GET | `/api/auth/me` | Bearer | 当前用户 UserInfo（含 roles/permissions/is_admin） |
 
@@ -34,10 +34,10 @@ Base URL：`http://localhost:8080`（前端 dev 经 Vite 代理 `/api`）。
 | 方法 | 路径 | 所需权限 | 说明 |
 |---|---|---|---|
 | GET | `/api/users` | `menu:permission:users` | 用户列表（含角色编码、建立/修改人与时间）；支持可选分页 |
-| POST | `/api/users` | `btn:permission:create` | `{username, password, display_name?, role_ids[]}`；用户名为空或密码 <6 位 400；用户名重复 400 |
-| PUT | `/api/users/{id}` | `btn:permission:update` | 可选字段 `display_name / password / role_ids`；密码 <6 位 400；role_ids 中角色不存在 400；不能取消自己的 admin 角色，且系统至少保留一名管理员；全部变更同一事务 |
-| DELETE | `/api/users/{id}` | `btn:permission:delete` | 不能删自己；成功 204 |
-| POST | `/api/users/import` | `btn:permission:import` | `{items:[{username, password, display_name?, role?}]}` → `{total, created, failed:[{row, cols, reason}]}`（前端已解析 Excel） |
+| POST | `/api/users` | `btn:permission:create` | `{username, password, display_name?, role_ids[]}`；用户名 ≤64、密码 trim 后 6–72 位、显示名 ≤64，违规 400；用户名重复 400；持管理员变更锁写入 |
+| PUT | `/api/users/{id}` | `btn:permission:update` | 可选字段 `display_name / password / role_ids`；**`null` 视为缺省不变更该字段**（对齐 Rust serde `Option`；Node 曾把 `null` 当显式传值致 `display_name:null` 静默写成 "null"，已归一为缺省）；密码 6–72、显示名 ≤64（trim 后判定，落库同为 trim 值），违规 400；role_ids 中角色不存在 400；不能取消自己的 admin 角色，且系统至少保留一名管理员（改角色时持管理员变更锁）；全部变更同一事务 |
+| DELETE | `/api/users/{id}` | `btn:permission:delete` | 不能删自己；删管理员时要求系统仍余其他管理员（**无条件持管理员变更锁**，判定与删除同锁保护）；并发下已被他人删除 404；成功 204 |
+| POST | `/api/users/import` | `btn:permission:import` | `{items:[...]}`（items 必填数组）→ `{total, created, failed:[{row, cols, reason}]}`；用户名 ≤64、密码 6–72；含 admin 行时持管理员变更锁；并发唯一键/角色缺失按行失败（前端已解析 Excel） |
 
 ## 角色与权限 `/api`（rbac 模块）
 
@@ -45,41 +45,41 @@ Base URL：`http://localhost:8080`（前端 dev 经 Vite 代理 `/api`）。
 |---|---|---|---|
 | GET | `/api/permissions` | `menu:permission:roles` | 权限目录 `[{id, code, type, name, parent_code, sort_order}]` |
 | GET | `/api/roles` | `menu:permission:roles` | 角色列表 |
-| POST | `/api/roles` | `btn:permission:create` | `{code, name, remark?}`；code 重复 400 |
-| PUT | `/api/roles/{id}` | `btn:permission:update` | 系统角色（is_system）403 |
+| POST | `/api/roles` | `btn:permission:create` | `{code, name, remark?}`；code 重复 400；code ≤64、name ≤64、remark ≤255 违规 400 |
+| PUT | `/api/roles/{id}` | `btn:permission:update` | 系统角色（is_system）403；name ≤64、remark ≤255 违规 400 |
 | DELETE | `/api/roles/{id}` | `btn:permission:delete` | 系统角色 403；已分配用户 400 |
 | GET | `/api/roles/{id}/permissions` | `menu:permission:roles` | `{code: "allow"/"deny"/"none"}` 全量三态映射 |
-| PUT | `/api/roles/{id}/permissions` | `btn:permission:update` | `{states: {code: allow/deny/none}}` 整体替换；admin 角色 403；未知编码/非法状态 400 |
+| PUT | `/api/roles/{id}/permissions` | `btn:permission:update` | `{states: {code: allow/deny/none}}` 整体替换；admin 角色 403；未知编码/非法状态 400；**states 必填**（缺失/非对象 400，防止误清空全部权限） |
 
 ## 单位 `/api/units`
 
 | 方法 | 路径 | 所需权限 | 说明 |
 |---|---|---|---|
-| GET | `/api/units?type=` | `menu:units`（数据范围另控） | 受 `data:units:all/own` 控制：全部 / 仅本人 / 空；支持可选分页 |
-| POST | `/api/units` | `btn:units:create` | `{name, alias?}`；只能建计数单位；重名 400 |
-| PUT | `/api/units/{id}` | `btn:units:update` | 系统单位 403 |
-| DELETE | `/api/units/{id}` | `btn:units:delete` | 系统单位 403；被商品引用 400 |
-| POST | `/api/units/import` | `btn:units:import` | `{items:[{name, alias?}]}` → `{total, created, failed}` |
-| GET | `/api/units/convert?from=&to=&qty=` | Bearer（含撤销校验） | 计重单位换算 `{from, to, qty, result}`（qty 缺省 1，6 位小数）；单位不存在 404；非计重 400；已撤销令牌 401 |
+| GET | `/api/units?type=` | `menu:units`（数据范围另控） | 受 `data:units:all/own` 控制：全部 / 仅本人 / 空；`?type=` 筛选**先 trim 再判空**（纯空格视为不过滤、去首尾空格，双端一致，对齐 products `q` 口径）；支持可选分页；时间字段统一 ISO 'T' 分隔格式（双端一致） |
+| POST | `/api/units` | `btn:units:create` | `{name, alias?}`；只能建计数单位；重名 400；名称（trim 后）≤64 **字符**、别名（trim 后）≤255 **字符** 违规 400，落库同为 trim 值（VARCHAR 按字符计：Rust `chars().count()`、Node `[...s].length` 码点） |
+| PUT | `/api/units/{id}` | `btn:units:update` | 系统单位 403；名称 ≤64、别名 ≤255 违规 400；**被商品引用的在用单位禁止改名**（400）；查重/占用检查/改名同事务带行锁，**占用检查与 source 判定用锁内重读的实时 name/source**（防事务外过期快照被并发改名绕过） |
+| DELETE | `/api/units/{id}` | `btn:units:delete` | 系统单位 403；被商品引用 400；同事务带行锁（name/source 同样锁内重读） |
+| POST | `/api/units/import` | `btn:units:import` | `{items:[{name, alias?}]}`（items 必填数组）→ `{total, created, failed}` |
+| GET | `/api/units/convert?from=&to=&qty=` | Bearer（含撤销校验） | 计重单位换算 `{from, to, qty, result}`（qty 缺省 1，6 位小数）；**from/to 缺失 400**；单位不存在 404；非计重 400；已撤销令牌 401 |
 
 ## 分类 `/api/categories`
 
 | 方法 | 路径 | 所需权限 | 说明 |
 |---|---|---|---|
 | GET | `/api/categories` | `menu:categories` | 列表（含 parent_name），默认全量供前端组树；支持可选分页 |
-| POST | `/api/categories` | `btn:categories:create` | `{name, parent_id?}`；level 由父级推导，最多三级；同级重名 400 |
-| PUT | `/api/categories/{id}` | `btn:categories:update` | 改名（可移动 parent_id 校验同级重名） |
-| DELETE | `/api/categories/{id}` | `btn:categories:delete` | 有子分类 400；被商品引用 400 |
-| POST | `/api/categories/import` | `btn:categories:import` | `{items:[{name, parent?}]}`；parent 按名称解析，不唯一/不存在/超三级 → 行级失败 |
+| POST | `/api/categories` | `btn:categories:create` | `{name, parent_id?}`；name ≤64 **字符**（超长 400；VARCHAR 按字符计：Rust `chars().count()`、Node `[...s].length` 码点）；level 由父级推导，最多三级；同级重名 400；上级推导/查重/插入同一事务且上级行 `FOR UPDATE`（Node 端同样实现）；**返回完整 Category**（含 parent_name/审计字段/时间） |
+| PUT | `/api/categories/{id}` | `btn:categories:update` | 改名（name ≤64 字符超长 400；按库中真实 parent_id 校验同级重名）；不存在/并发删除 404（Node 端同样实现 affectedRows=0→404 + 回查兜底）；返回完整 Category |
+| DELETE | `/api/categories/{id}` | `btn:categories:delete` | 有子分类 400；被商品引用 400；不存在 404；锁自身行 `FOR UPDATE` 后检查再删（Node 端同样实现） |
+| POST | `/api/categories/import` | `btn:categories:import` | `{items:[{name, parent?}]}`（items 必填数组）；parent 按名称解析（**两端均按小写归一**，对齐 ci 排序规则），不唯一/不存在/超三级/name >64 字符 → 行级失败；**各失败分支（上级不存在/快照查重/唯一键兜底）都释放文件内去重占位 seen**（Rust/Node 双端一致，第 19-28 轮家族）；文件内去重与快照查重同样小写归一；插入前上级行 `FOR UPDATE`（Node 端同样实现） |
 
 ## 商品 `/api/products`
 
 | 方法 | 路径 | 所需权限 | 说明 |
 |---|---|---|---|
 | GET | `/api/products?category_id=&q=` | `menu:maintenance` | 列表；q 模糊匹配 名称/规格/条码；支持可选分页 |
-| POST | `/api/products` | `btn:maintenance:create_weight` 或 `create_count`（按 product_type） | `{name, category_id, product_type, unit, spec?, barcode?, barcodes?[]}`；同分类重名/单位类型不匹配/条码重复 400；自动编码 SP+10 位（序号表原子取号） |
+| POST | `/api/products` | `btn:maintenance:create_weight` 或 `create_count`（按 product_type） | `{name, category_id, product_type, unit, spec?, barcode?, barcodes?[]}`；同分类重名/单位类型不匹配/条码重复 400；自动编码 SP+10 位（序号表原子取号）；分类/单位存在性检查在事务内 `FOR UPDATE`（Node 端同样实现） |
 | GET | `/api/products/{id}` | `menu:maintenance` | 商品 + 全部条码 `barcodes[]`（主条码在前） |
-| PUT | `/api/products/{id}` | `btn:maintenance:update` | 类型不可改；条码全删重插 |
+| PUT | `/api/products/{id}` | `btn:maintenance:update` | 请求体同 POST（**`product_type` 必填**，但更新时不改写该列）；类型不可改；条码全删重插；事务内锁序 分类→单位→商品自身行（Node 端同样实现），并发删除时 `affectedRows=0` → 404 |
 | DELETE | `/api/products/{id}` | `btn:maintenance:delete` | 级联删条码，204 |
 
 ## 状态码约定

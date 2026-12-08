@@ -116,6 +116,10 @@ products ──> categories（category_id）
 | `000024_product_code_seq` | `product_code_seq` 单行序号表（商品编码原子取号）；**幂等**（CREATE IF NOT EXISTS + INSERT IGNORE，重复执行不重置序号） |
 | `000025_fk_constraints` | 外键约束：`user_roles`→users/roles、`role_permissions`→roles/permissions、`product_barcodes`→products（均 ON DELETE CASCADE）；先清理历史孤儿行，再按 information_schema 判断后添加，**幂等** |
 | `000026_audit_logs` | `audit_logs` 审计日志表（actor/action/target/detail/created_at）；记录改密码、删除用户、用户导入等敏感操作；**幂等**（CREATE IF NOT EXISTS） |
+| `000027_unique_name_constraints` | 唯一键兜底：products `uq_products_name_cat (name, category_id)`；categories 经生成列 `parent_key=COALESCE(parent_id,0)` 建 `uq_categories_name_parent (name, parent_key)`（NULL 归一，规避唯一索引多 NULL 共存）；先去重（保留最小 id）再建约束（可能留下悬空 parent_id/category_id，由 000029 清理）；**幂等** |
+| `000028_product_unit_index` | `products.unit` 索引（单位占用检查/删除防护的查询路径） |
+| `000029_fix_dangling_category_refs` | 清理 000027 去重留下的悬空引用：子分类 parent_id 重映射到 MIN(id)；悬空商品连同条码删除；**幂等**（level 一致性由 000030 修复） |
+| `000030_fix_category_levels` | 分类 level 一致性修复：level 恒等于父级 level+1（顶级为 1，按祖先深度 CASE 计算，派生表包裹规避 1093）；**幂等** |
 | `schema_migrations` | 由回放脚本自动维护的版本表（filename PK, applied_at），非业务表 |
 
 ## 3. 表结构摘要

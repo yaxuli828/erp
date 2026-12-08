@@ -1,6 +1,7 @@
 <script>
 	// 通用导入弹窗：拖拽/选择文件 → 解析校验 → 预览计数 → 提交 → 失败可下载问题数据
 	import { readSheetRows, downloadTemplate, downloadProblemFile } from '$lib/importCommon.js';
+	import { API_TIMEOUT_MS } from '$lib/api.js';
 
 	let {
 		title = '导入',
@@ -10,7 +11,7 @@
 		problemName = '问题数据.xlsx',
 		existing = new Set(), // 已存在键集合（页面自定义）
 		validate, // (rows, existing) => {items, errors, warnings, problems:[{rowNo, cols, reason}]}
-		submit, // (items) => Promise<{created, failed:[{row, cols, reason}]}>
+		submit, // (items, opts) => Promise<{created, failed:[{row, cols, reason}]}>；opts 透传给 api()（导入用大超时）
 		onclose
 	} = $props();
 
@@ -104,7 +105,9 @@
 		if (!items.length) return;
 		importing = true;
 		try {
-			const r = await submit(items);
+			// 导入在后端为整体事务，大批量行数耗时可能超过默认 15s：
+			// 放宽到 4 倍默认超时，避免误判超时后用户重提造成重复导入回显
+			const r = await submit(items, { timeout: API_TIMEOUT_MS * 4 });
 			if (!r.failed.length) {
 				showToast(`导入成功：共 ${r.created} 条`);
 				onclose?.();
@@ -126,7 +129,15 @@
 	const badPre = $derived(errors.length + warnings.length);
 </script>
 
-<div class="overlay" onclick={() => onclose?.()}>
+<!-- overlay 层拦 dragover/drop：弹窗打开时覆盖全屏，文件拖到 dropzone 以外区域
+     （弹窗头部/背景）若放行会被浏览器默认行为劫持——导航到 file:// 或触发下载，SPA 状态全丢。
+     dropzone 自身的 drop 处理在先（target 阶段），冒泡到此处仅做 preventDefault，互不影响 -->
+<div
+	class="overlay"
+	onclick={() => onclose?.()}
+	ondragover={(e) => e.preventDefault()}
+	ondrop={(e) => e.preventDefault()}
+>
 	<div class="modal import-modal" role="dialog" aria-modal="true" onclick={(e) => e.stopPropagation()}>
 		{#if toast}<div class="imp-toast" role="alert">{toast}</div>{/if}
 		<div class="modal-head">

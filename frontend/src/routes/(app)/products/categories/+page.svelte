@@ -1,5 +1,4 @@
 <script>
-	import { goto } from '$app/navigation';
 	import { api } from '$lib/api';
 	import { session } from '$lib/session.svelte.js';
 	import DataTable from '$lib/DataTable.svelte';
@@ -43,19 +42,23 @@
 	async function load() {
 		try {
 			cats = await api('/api/categories');
+			error = '';
 		} catch (e) {
-			// 401 由 api.js 统一跳转登录页；403 回首页
-			if (e.status === 403) await goto('/');
-			else error = e.message;
+			// 401 由 api.js 统一跳转登录页；403 不回跳首页
+			// （守卫可能把无首页权限的用户弹回本页形成死循环），改为页内提示
+			error = e.status === 403 ? '没有查看分类的权限，请联系管理员开通' : e.message;
 		}
 	}
 
 	function validateCategories(rows, existing) {
 		const out = { items: [], errors: [], warnings: [], problems: [] };
 		if (!rows || !rows.length) return out;
+		// 表头识别须与 ImportModal 的表头校验别名一致（名称↔name、上级分类↔parent），
+		// 否则用户把表头改成英文别名时弹窗校验通过、这里却找不到列——
+		// nameIdx 兜底为 0 且 start=0 会把表头行当数据行提交
 		const head = (rows[0] || []).map((c) => String(c).trim());
-		let nameIdx = head.findIndex((h) => h === '名称');
-		let parentIdx = head.findIndex((h) => h === '上级分类');
+		let nameIdx = head.findIndex((h) => h === '名称' || h.toLowerCase() === 'name');
+		let parentIdx = head.findIndex((h) => h === '上级分类' || h.toLowerCase() === 'parent');
 		let start = 0;
 		if (nameIdx < 0) nameIdx = 0;
 		else start = 1;
@@ -76,7 +79,9 @@
 				}
 				continue;
 			}
-			const key = name + '|' + parent;
+			// 文件内/库内重复按大小写不敏感判定（对齐后端 to_lowercase 去重与 ci 唯一键）；
+			// key 为 name|parent 小写，existing 由调用方以同口径小写构建
+			const key = (name + '|' + parent).toLowerCase();
 			if (seen.has(key)) {
 				const msg = `第 ${i + 1} 行：「${name}」在文件内重复`;
 				out.errors.push(msg);
@@ -94,10 +99,11 @@
 		return out;
 	}
 
-	async function submitCategories(items) {
+	async function submitCategories(items, opts = {}) {
 		const r = await api('/api/categories/import', {
 			method: 'POST',
-			body: JSON.stringify({ items })
+			body: JSON.stringify({ items }),
+			...opts
 		});
 		await load();
 		return r;
@@ -137,6 +143,8 @@
 	}
 
 	async function saveCat() {
+		// 按钮 disabled 不阻断回车触发的隐式提交，守卫防重复请求
+		if (saving) return;
 		if (!catForm.name.trim()) {
 			showToast('分类名称不能为空');
 			return;
@@ -168,7 +176,11 @@
 		}
 	}
 
+	let catDeleting = false;
 	async function confirmDelete() {
+		// 在途守卫：请求期间双击会让第二个 DELETE 返回 404，假错误提示覆盖成功提示
+		if (catDeleting) return;
+		catDeleting = true;
 		try {
 			await api(`/api/categories/${delTarget.id}`, { method: 'DELETE' });
 			showToast('分类已删除');
@@ -176,6 +188,8 @@
 			await load();
 		} catch (e) {
 			showToast(e.message);
+		} finally {
+			catDeleting = false;
 		}
 	}
 
@@ -318,7 +332,7 @@
 		]}
 		templateName="分类导入模板.xlsx"
 		problemName="问题数据-分类导入.xlsx"
-		existing={new Set(cats.map((c) => c.name + '|' + (c.parent_name || '')))}
+		existing={new Set(cats.map((c) => (c.name + '|' + (c.parent_name || '')).toLowerCase()))}
 		validate={validateCategories}
 		submit={submitCategories}
 		onclose={() => (showImport = false)}
@@ -326,7 +340,7 @@
 {/if}
 
 {#if showCat}
-	<div class="overlay" onclick={closeCat}>
+	<div class="overlay" onclick={closeCat} ondragover={(e) => e.preventDefault()} ondrop={(e) => e.preventDefault()}>
 		<div class="modal" role="dialog" aria-modal="true" onclick={(e) => e.stopPropagation()}>
 			{#if toast}<div class="toast" role="alert">{toast}</div>{/if}
 			<h2>{catEditId ? '分类改名' : catForm.parent_id ? '新增子分类' : '新增一级分类'}</h2>
@@ -345,7 +359,7 @@
 {/if}
 
 {#if showDel}
-	<div class="overlay" onclick={closeDel}>
+	<div class="overlay" onclick={closeDel} ondragover={(e) => e.preventDefault()} ondrop={(e) => e.preventDefault()}>
 		<div class="modal" role="dialog" aria-modal="true" onclick={(e) => e.stopPropagation()}>
 			{#if toast}<div class="toast" role="alert">{toast}</div>{/if}
 			<h2>删除分类</h2>

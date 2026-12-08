@@ -12,7 +12,11 @@ use crate::AppState;
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/", get(list).post(create))
-        .route("/import", post(import))
+        // import 整包提交：显式抬高请求体上限至 10MB（axum 默认 2MB 会 413，Node 端无限制——对齐双端）
+        .route(
+            "/import",
+            post(import).layer(axum::extract::DefaultBodyLimit::max(10 * 1024 * 1024)),
+        )
         .route("/{id}", axum::routing::put(update).delete(remove))
 }
 
@@ -101,38 +105,58 @@ async fn create(
     if name.is_empty() {
         return Err(AppError::BadRequest("分类名称不能为空".into()));
     }
-    let level = match p.parent_id {
-        Some(pid) => {
-            let pl: Option<(i32,)> = sqlx::query_as("SELECT level FROM categories WHERE id = ?")
-                .bind(pid)
-                .fetch_optional(&state.db)
-                .await?;
-            let (pl,) = pl.ok_or_else(|| AppError::NotFound("上级分类不存在".into()))?;
-            if pl >= 3 {
-                return Err(AppError::BadRequest("最多支持三级分类".into()));
+    // categories.name 为 VARCHAR(64)：超长直接 400，避免 1406 → 500（对齐 units/users）
+    if name.chars().count() > 64 {
+        return Err(AppError::BadRequest("分类名称最长 64 位".into()));
+    }
+    let id = {
+        // 上级层级推导、查重与插入在同一事务内，且上级行 FOR UPDATE：
+        // 与"删除上级分类"（锁本行后检查子分类）串行化，防止检查通过后
+        // 上级被并发删除产生悬空 parent_id
+        let mut tx = state.db.begin().await?;
+        let level = match p.parent_id {
+            Some(pid) => {
+                let pl: Option<(i32,)> = sqlx::query_as("SELECT level FROM categories WHERE id = ? FOR UPDATE")
+                    .bind(pid)
+                    .fetch_optional(&mut *tx)
+                    .await?;
+                let (pl,) = pl.ok_or_else(|| AppError::NotFound("上级分类不存在".into()))?;
+                if pl >= 3 {
+                    return Err(AppError::BadRequest("最多支持三级分类".into()));
+                }
+                pl + 1
             }
-            pl + 1
-        }
-        None => 1,
-    };
-    check_sibling_dup(&state, &name, p.parent_id, None).await?;
-    let res = sqlx::query(
-        "INSERT INTO categories (name, level, parent_id, created_by, updated_by) VALUES (?, ?, ?, ?, ?)",
-    )
-    .bind(&name)
-    .bind(level)
-    .bind(p.parent_id)
-    .bind(&auth.username)
-    .bind(&auth.username)
-    .execute(&state.db)
-    .await;
-    // 同级同名唯一键兜底：并发下先查后插竞态时映射为 400
-    let id = match res {
-        Ok(r) => r.last_insert_id() as i64,
-        Err(e) if crate::routes::is_duplicate_key(&e) => {
+            None => 1,
+        };
+        let dup: Option<(i64,)> =
+            sqlx::query_as("SELECT id FROM categories WHERE name = ? AND parent_id <=> ?")
+                .bind(&name)
+                .bind(p.parent_id)
+                .fetch_optional(&mut *tx)
+                .await?;
+        if dup.is_some() {
             return Err(AppError::BadRequest("同级下已存在同名分类".into()));
         }
-        Err(e) => return Err(e.into()),
+        let res = sqlx::query(
+            "INSERT INTO categories (name, level, parent_id, created_by, updated_by) VALUES (?, ?, ?, ?, ?)",
+        )
+        .bind(&name)
+        .bind(level)
+        .bind(p.parent_id)
+        .bind(&auth.username)
+        .bind(&auth.username)
+        .execute(&mut *tx)
+        .await;
+        // 同级同名唯一键兜底：并发下先查后插竞态时映射为 400
+        let id = match res {
+            Ok(r) => r.last_insert_id() as i64,
+            Err(e) if crate::routes::is_duplicate_key(&e) => {
+                return Err(AppError::BadRequest("同级下已存在同名分类".into()));
+            }
+            Err(e) => return Err(e.into()),
+        };
+        tx.commit().await?;
+        id
     };
     get_one(&state, id).await
 }
@@ -148,6 +172,10 @@ async fn update(
     let name = p.name.trim().to_string();
     if name.is_empty() {
         return Err(AppError::BadRequest("分类名称不能为空".into()));
+    }
+    // 与 create 一致：VARCHAR(64) 超长直接 400，避免 1406 → 500
+    if name.chars().count() > 64 {
+        return Err(AppError::BadRequest("分类名称最长 64 位".into()));
     }
     // update 不改 parent_id，查重须以库中真实 parent_id 为准（忽略请求体传入值）
     let cur: Option<(Option<i64>,)> = sqlx::query_as("SELECT parent_id FROM categories WHERE id = ?")
@@ -179,28 +207,41 @@ async fn remove(
     Path(id): Path<i64>,
 ) -> AppResult<axum::http::StatusCode> {
     require_perm(&auth, &state.db, "btn:categories:delete").await?;
+    let mut tx = state.db.begin().await?;
+    // 锁本行 FOR UPDATE 后再做子分类/商品引用检查与删除：
+    // 与"新建子分类/在该分类下建商品"（均锁分类行）串行化，
+    // 防止检查通过后并发插入引用产生悬空 parent_id / category_id
+    let exists: Option<(i64,)> = sqlx::query_as("SELECT id FROM categories WHERE id = ? FOR UPDATE")
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+    if exists.is_none() {
+        return Err(AppError::NotFound("分类不存在".into()));
+    }
     let kids: Option<(i64,)> = sqlx::query_as("SELECT id FROM categories WHERE parent_id = ? LIMIT 1")
         .bind(id)
-        .fetch_optional(&state.db)
+        .fetch_optional(&mut *tx)
         .await?;
     if kids.is_some() {
         return Err(AppError::BadRequest("该分类下还有子分类，请先删除子分类".into()));
     }
-    // 分类被商品引用时禁止删除（products.category_id 无外键，应用层兜底）
+    // 分类被商品引用时禁止删除（products.category_id 无外键，应用层兜底；
+    // 并发建商品已被上方分类行锁串行化）
     let used: Option<(i64,)> = sqlx::query_as("SELECT id FROM products WHERE category_id = ? LIMIT 1")
         .bind(id)
-        .fetch_optional(&state.db)
+        .fetch_optional(&mut *tx)
         .await?;
     if used.is_some() {
         return Err(AppError::BadRequest("该分类下还有商品，不可删除".into()));
     }
     let result = sqlx::query("DELETE FROM categories WHERE id = ?")
         .bind(id)
-        .execute(&state.db)
+        .execute(&mut *tx)
         .await?;
     if result.rows_affected() == 0 {
         return Err(AppError::NotFound("分类不存在".into()));
     }
+    tx.commit().await?;
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
@@ -239,7 +280,9 @@ async fn import(
 ) -> AppResult<Json<CatImportResult>> {
     crate::routes::rbac::require_perm(&auth, &state.db, "btn:categories:import").await?;
 
-    // 现有分类：name -> (id, level)；同名多条视为不唯一
+    // 现有分类：name(小写归一) -> (id, level)；同名多条视为不唯一。
+    // categories.name 为 utf8mb4_unicode_ci（大小写不敏感），上级解析与查重
+    // 必须同样按小写归一，否则 "Kg"/"kg" 的预检结果与唯一键行为分裂
     let rows: Vec<(i64, String, i32, Option<i64>)> =
         sqlx::query_as("SELECT id, name, level, parent_id FROM categories")
             .fetch_all(&state.db)
@@ -247,7 +290,7 @@ async fn import(
     let mut by_name: std::collections::HashMap<String, Vec<(i64, i32, Option<i64>)>> =
         std::collections::HashMap::new();
     for (id, name, level, pid) in &rows {
-        by_name.entry(name.clone()).or_default().push((*id, *level, *pid));
+        by_name.entry(name.to_lowercase()).or_default().push((*id, *level, *pid));
     }
 
     let mut seen: std::collections::HashSet<(String, Option<i64>)> = Default::default();
@@ -267,11 +310,16 @@ async fn import(
             result.failed.push(CatFailedRow { row: i + 1, cols, reason: "名称（必填）未填写".into() });
             continue;
         }
+        // VARCHAR(64) 超长：按行记失败而非撞 1406 导致整单回滚（对齐 units/users import）
+        if name.chars().count() > 64 {
+            result.failed.push(CatFailedRow { row: i + 1, cols, reason: "分类名称最长 64 位".into() });
+            continue;
+        }
         // 解析上级
         let (parent_id, level) = if parent.is_empty() {
             (None, 1)
         } else {
-            match by_name.get(&parent) {
+            match by_name.get(&parent.to_lowercase()) {
                 None => {
                     result.failed.push(CatFailedRow { row: i + 1, cols, reason: format!("上级分类「{parent}」不存在") });
                     continue;
@@ -290,13 +338,43 @@ async fn import(
                 }
             }
         };
-        let key = (name.clone(), parent_id);
+        let key = (name.to_lowercase(), parent_id);
         if !seen.insert(key.clone()) {
             result.failed.push(CatFailedRow { row: i + 1, cols, reason: "文件内同级名称重复".into() });
             continue;
         }
-        let dup = rows.iter().any(|(_id, n, _, pid)| n == &name && *pid == parent_id);
+        // 与 create 一致：锁上级行 FOR UPDATE，与"删除上级分类"串行化，
+        // 防止上级在插入前被并发删除产生悬空 parent_id（该列无外键兜底）；
+        // 上级已不存在则该行失败，并释放文件内去重占位
+        if let Some(pid) = parent_id {
+            let alive_res: Result<Option<(i64,)>, sqlx::Error> =
+                sqlx::query_as("SELECT id FROM categories WHERE id = ? FOR UPDATE")
+                    .bind(pid)
+                    .fetch_optional(&mut *tx)
+                    .await;
+            let alive = match alive_res {
+                Ok(v) => v,
+                // 并发导入按文件行序累积上级行锁，引用顺序交错可成环死锁；
+                // InnoDB 已自动回滚本单（数据无损），映射为可重试提示
+                Err(e) if crate::routes::is_deadlock(&e) => {
+                    return Err(AppError::Internal(
+                        "系统繁忙，请稍后重试（并发导入冲突，本次导入已回滚）".into(),
+                    ));
+                }
+                Err(e) => return Err(e.into()),
+            };
+            if alive.is_none() {
+                seen.remove(&key);
+                result.failed.push(CatFailedRow { row: i + 1, cols, reason: format!("上级分类「{parent}」不存在") });
+                continue;
+            }
+        }
+        let name_lc = name.to_lowercase();
+        let dup = rows.iter().any(|(_id, n, _, pid)| n.to_lowercase() == name_lc && *pid == parent_id);
         if dup {
+            // 该行未插入，释放文件内去重占位——否则同文件后续同名行误报"文件内重复"
+            // 而非与首行一致的"同级下已存在同名分类"
+            seen.remove(&key);
             result.failed.push(CatFailedRow { row: i + 1, cols, reason: "同级下已存在同名分类".into() });
             continue;
         }
@@ -311,17 +389,33 @@ async fn import(
         // 同级同名唯一键兜底：并发下竞态冲突按行记录失败，不影响其余行
         if let Err(e) = ins {
             if crate::routes::is_duplicate_key(&e) {
+                // 插入未生效，同样释放文件内去重占位（与上方快照查重分支一致）
+                seen.remove(&key);
                 result.failed.push(CatFailedRow { row: i + 1, cols, reason: "同级下已存在同名分类".into() });
                 continue;
+            }
+            // 死锁/锁等待超时：InnoDB 已回滚本单，映射为可重试提示
+            if crate::routes::is_deadlock(&e) {
+                return Err(AppError::Internal(
+                    "系统繁忙，请稍后重试（并发导入冲突，本次导入已回滚）".into(),
+                ));
             }
             return Err(e.into());
         }
         // 新分类加入名称索引，供后续行作为上级引用
         let new_id = ins.unwrap().last_insert_id() as i64;
-        by_name.entry(name.clone()).or_default().push((new_id, level, parent_id));
+        by_name.entry(name_lc.clone()).or_default().push((new_id, level, parent_id));
         result.created += 1;
     }
-    tx.commit().await?;
+    // 死锁也可能在 commit 时才被 InnoDB 检出，同样映射为可重试提示
+    if let Err(e) = tx.commit().await {
+        if crate::routes::is_deadlock(&e) {
+            return Err(AppError::Internal(
+                "系统繁忙，请稍后重试（并发导入冲突，本次导入已回滚）".into(),
+            ));
+        }
+        return Err(e.into());
+    }
 
     Ok(Json(result))
 }

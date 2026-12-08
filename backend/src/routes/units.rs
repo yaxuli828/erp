@@ -51,7 +51,11 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/", get(list).post(create))
         .route("/convert", get(convert))
-        .route("/import", post(import))
+        // import 整包提交：显式抬高请求体上限至 10MB（axum 默认 2MB 会 413，Node 端无限制——对齐双端）
+        .route(
+            "/import",
+            post(import).layer(axum::extract::DefaultBodyLimit::max(10 * 1024 * 1024)),
+        )
         .route("/{id}", axum::routing::put(update).delete(remove))
 }
 
@@ -71,7 +75,9 @@ async fn list(
     }
     let mut clauses: Vec<&str> = Vec::new();
     let mut binds: Vec<String> = Vec::new();
-    if let Some(t) = f.r#type.as_deref().filter(|t| !t.is_empty()) {
+    // type 先 trim 再判空（与 Node 端及 products.rs 对 q 的处理同口径）：
+    // 纯空格视为不过滤；去首尾空格避免 NO PAD 排序规则下 ' weight ' 匹配不到 'weight'
+    if let Some(t) = f.r#type.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
         clauses.push("unit_type = ?");
         binds.push(t.to_string());
     }
@@ -130,6 +136,15 @@ async fn create(
     if name.is_empty() {
         return Err(AppError::BadRequest("名称不能为空".into()));
     }
+    // 与同文件 update 同口径：units.name VARCHAR(64)、alias VARCHAR(255)，
+    // 超长先 400，避免 MySQL 1406 变 500
+    if name.chars().count() > 64 {
+        return Err(AppError::BadRequest("名称最长 64 位".into()));
+    }
+    let alias = p.alias.as_deref().unwrap_or("").trim().to_string();
+    if alias.chars().count() > 255 {
+        return Err(AppError::BadRequest("别名最长 255 位".into()));
+    }
     let exists: Option<(i64,)> = sqlx::query_as("SELECT id FROM units WHERE name = ?")
         .bind(&name)
         .fetch_optional(&state.db)
@@ -143,7 +158,7 @@ async fn create(
          VALUES (?, 'count', 'custom', ?, ?, ?)",
     )
     .bind(&name)
-    .bind(p.alias.as_deref().unwrap_or(""))
+    .bind(&alias)
     .bind(&auth.username)
     .bind(&auth.username)
     .execute(&state.db)
@@ -176,17 +191,33 @@ async fn update(
     if name.is_empty() {
         return Err(AppError::BadRequest("名称不能为空".into()));
     }
-    if name.len() > 64 {
+    if name.chars().count() > 64 {
         return Err(AppError::BadRequest("名称最长 64 位".into()));
     }
     let alias = p.alias.as_deref().unwrap_or("").trim().to_string();
-    if alias.len() > 255 {
+    if alias.chars().count() > 255 {
         return Err(AppError::BadRequest("别名最长 255 位".into()));
     }
 
     // 占用检查与改名在同一事务内 FOR UPDATE：商品按名称引用单位，
-    // 改名会使在用商品的 unit 悬空并绕过删除防护，因此直接禁止
+    // 改名会使在用商品的 unit 悬空并绕过删除防护，因此直接禁止。
+    // 先锁单位自身行：与"商品创建/编辑引用该单位"（锁单位行）串行化，
+    // 防止改名检查通过后商品并发写入旧单位名
     let mut tx = state.db.begin().await?;
+    // 锁内重读名称/来源：事务外的 fetch_one 结果是过期快照——并发改名
+    // （A→B 且有商品引用 B）后，若用旧名 A 做占用检查会落空并放行，造成悬空引用
+    let locked: Option<(String, String)> =
+        sqlx::query_as("SELECT name, source FROM units WHERE id = ? FOR UPDATE")
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let Some((cur_name, cur_source)) = locked else {
+        return Err(AppError::NotFound("单位不存在".into()));
+    };
+    // source 同样以锁内实时值为准（事务外判定可能过期）
+    if cur_source == "system" {
+        return Err(AppError::Forbidden("系统内置单位不可修改".into()));
+    }
     let dup: Option<(i64,)> = sqlx::query_as("SELECT id FROM units WHERE name = ? AND id <> ? LIMIT 1")
         .bind(&name)
         .bind(id)
@@ -196,13 +227,13 @@ async fn update(
         return Err(AppError::BadRequest(format!("单位 {name} 已存在")));
     }
     let used: Option<(i64,)> = sqlx::query_as("SELECT id FROM products WHERE unit = ? LIMIT 1 FOR UPDATE")
-        .bind(&row.name)
+        .bind(&cur_name)
         .fetch_optional(&mut *tx)
         .await?;
-    if used.is_some() && name != row.name {
+    if used.is_some() && name != cur_name {
         return Err(AppError::BadRequest(format!(
             "单位「{}」已被商品使用，不可改名；请先调整相关商品的单位",
-            row.name
+            cur_name
         )));
     }
     let res = sqlx::query("UPDATE units SET name = ?, alias = ?, updated_by = ? WHERE id = ?")
@@ -234,16 +265,31 @@ async fn remove(
     if row.source == "system" {
         return Err(AppError::Forbidden("系统内置单位不可删除".into()));
     }
-    // 占用检查与删除在同一事务内，收窄并发窗口
+    // 占用检查与删除在同一事务内，收窄并发窗口；
+    // 先锁单位自身行：与"商品创建/编辑引用该单位"（锁单位行）串行化
     let mut tx = state.db.begin().await?;
+    // 锁内重读名称/来源：事务外的 fetch_one 结果是过期快照——并发改名后
+    // 若用旧名做占用检查会落空并放行删除，造成引用悬空
+    let locked: Option<(String, String)> =
+        sqlx::query_as("SELECT name, source FROM units WHERE id = ? FOR UPDATE")
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let Some((cur_name, cur_source)) = locked else {
+        return Err(AppError::NotFound("单位不存在".into()));
+    };
+    // source 同样以锁内实时值为准（事务外判定可能过期）
+    if cur_source == "system" {
+        return Err(AppError::Forbidden("系统内置单位不可删除".into()));
+    }
     let used: Option<(i64,)> = sqlx::query_as("SELECT id FROM products WHERE unit = ? LIMIT 1 FOR UPDATE")
-        .bind(&row.name)
+        .bind(&cur_name)
         .fetch_optional(&mut *tx)
         .await?;
     if used.is_some() {
         return Err(AppError::BadRequest(format!(
             "单位「{}」已被商品使用，不可删除",
-            row.name
+            cur_name
         )));
     }
     sqlx::query("DELETE FROM units WHERE id = ?")
@@ -313,7 +359,7 @@ async fn import(
             });
             continue;
         }
-        if name.len() > 64 {
+        if name.chars().count() > 64 {
             result.failed.push(FailedRow {
                 row: i + 1,
                 cols: vec![name, alias],
@@ -321,7 +367,7 @@ async fn import(
             });
             continue;
         }
-        if alias.len() > 255 {
+        if alias.chars().count() > 255 {
             result.failed.push(FailedRow {
                 row: i + 1,
                 cols: vec![name, alias],
@@ -356,11 +402,26 @@ async fn import(
                 });
                 continue;
             }
+            // 并发导入行序交错撞唯一索引 gap lock 可死锁：InnoDB 已回滚本单（数据无损），
+            // 映射为可重试提示（与 categories import 一致）
+            if crate::routes::is_deadlock(&e) {
+                return Err(AppError::Internal(
+                    "系统繁忙，请稍后重试（并发导入冲突，本次导入已回滚）".into(),
+                ));
+            }
             return Err(e.into());
         }
         result.created += 1;
     }
-    tx.commit().await?;
+    // 死锁也可能在 commit 时才被 InnoDB 检出，同样映射为可重试提示
+    if let Err(e) = tx.commit().await {
+        if crate::routes::is_deadlock(&e) {
+            return Err(AppError::Internal(
+                "系统繁忙，请稍后重试（并发导入冲突，本次导入已回滚）".into(),
+            ));
+        }
+        return Err(e.into());
+    }
 
     Ok(Json(result))
 }

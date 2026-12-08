@@ -1,5 +1,4 @@
 <script>
-	import { goto } from '$app/navigation';
 	import { api } from '$lib/api';
 	import { session } from '$lib/session.svelte.js';
 	import DataTable from '$lib/DataTable.svelte';
@@ -8,6 +7,9 @@
 	let cats = $state([]);
 	let products = $state([]);
 	let error = $state('');
+	// 分类加载与商品加载并发执行，错误提示必须分开：
+	// 共享一个变量时，后完成的成功加载会把先完成的 403 提示误清
+	let catError = $state('');
 	let toast = $state('');
 	let toastTimer = null;
 	let saving = $state(false);
@@ -73,10 +75,12 @@
 	async function load() {
 		try {
 			cats = await api('/api/categories');
+			catError = '';
 		} catch (e) {
-			// 401 由 api.js 统一跳转登录页；403 回首页
-			if (e.status === 403) await goto('/');
-			else error = e.message;
+			// 401 由 api.js 统一跳转登录页。
+			// 403（如缺 menu:categories 权限）不能回跳首页：守卫会把无首页权限的用户
+			// 弹回本页，形成无限重定向；改为页内提示
+			catError = e.status === 403 ? '没有查看分类的权限（menu:categories），请联系管理员开通' : e.message;
 		}
 	}
 
@@ -91,10 +95,12 @@
 			const data = await api(`/api/products?${params.toString()}`);
 			if (seq !== prodReqSeq) return;
 			products = data;
+			// 成功后清除旧错误提示，避免误导
+			error = '';
 		} catch (e) {
 			if (seq !== prodReqSeq) return;
-			if (e.status === 403) await goto('/');
-			else error = e.message;
+			// 同 load()：403 不做跳转（防守卫回弹死循环），页内提示
+			error = e.status === 403 ? '没有查看商品的权限，请联系管理员开通' : e.message;
 		}
 	}
 
@@ -138,7 +144,11 @@
 		}
 	}
 
+	let prodDeleting = false;
 	async function deleteProduct() {
+		// 在途守卫：请求期间双击会让第二个 DELETE 返回 404，假错误提示覆盖成功提示
+		if (prodDeleting) return;
+		prodDeleting = true;
 		try {
 			await api(`/api/products/${editProd.id}`, { method: 'DELETE' });
 			showToast('商品已删除');
@@ -146,10 +156,14 @@
 			await loadProducts();
 		} catch (e) {
 			showToast(e.message);
+		} finally {
+			prodDeleting = false;
 		}
 	}
 
 	async function saveEdit() {
+		// 按钮 disabled 不阻断回车触发的隐式提交，守卫防重复请求
+		if (editSaving) return;
 		if (!editForm.name.trim()) {
 			showToast('商品名称不能为空');
 			return;
@@ -169,6 +183,8 @@
 				body: JSON.stringify({
 					name: editForm.name,
 					category_id: editForm.category_id,
+					// 后端 ProductInput 要求 product_type 必填（更新时不改动该字段，但缺省会 422）
+					product_type: editProd.product_type,
 					unit: editForm.unit,
 					spec: editForm.spec,
 					barcode: editForm.barcode,
@@ -186,6 +202,8 @@
 	}
 
 	async function saveAdd() {
+		// 按钮 disabled 不阻断回车触发的隐式提交，守卫防重复请求
+		if (saving) return;
 		if (!addForm.name.trim()) {
 			showToast('商品名称不能为空');
 			return;
@@ -222,7 +240,6 @@
 		}
 	}
 
-	const levelName = (n) => ['', '一级', '二级', '三级'][n] || n;
 	const typeName = (t) => (t === 'weight' ? '计重' : '计数');
 
 	const PROD_COLUMNS = [
@@ -300,6 +317,7 @@
 
 <h1>商品维护</h1>
 
+{#if catError}<p class="error">{catError}</p>{/if}
 {#if error}<p class="error">{error}</p>{/if}
 {#if toast && !showAdd}<div class="toast" role="alert">{toast}</div>{/if}
 
@@ -370,7 +388,7 @@
 </div>
 
 {#if showEdit}
-	<div class="overlay" onclick={() => (showEdit = false)}>
+	<div class="overlay" onclick={() => (showEdit = false)} ondragover={(e) => e.preventDefault()} ondrop={(e) => e.preventDefault()}>
 		<div class="modal" role="dialog" aria-modal="true" onclick={(e) => e.stopPropagation()}>
 			{#if toast}<div class="toast" role="alert">{toast}</div>{/if}
 			<h2>编辑商品 {editProd?.code ?? ''}</h2>
@@ -419,7 +437,7 @@
 {/if}
 
 {#if showAdd}
-	<div class="overlay" onclick={() => (showAdd = false)}>
+	<div class="overlay" onclick={() => (showAdd = false)} ondragover={(e) => e.preventDefault()} ondrop={(e) => e.preventDefault()}>
 		<div class="modal" role="dialog" aria-modal="true" onclick={(e) => e.stopPropagation()}>
 			{#if toast}<div class="toast" role="alert">{toast}</div>{/if}
 			<h2>{addType === 'weight' ? '新增计重商品' : '新增计数商品'}</h2>

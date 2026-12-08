@@ -117,14 +117,14 @@
 					</tr>
 				{/each}
 			{:else}
-				<tr><td colspan={configCols.length + (opsCol ? 1 : 0) + (showIndex ? 1 : 0)} class="muted">{emptyText}</td></tr>
+				<tr><td colspan={shownCols.length + (opsCol ? 1 : 0) + (showIndex ? 1 : 0)} class="muted">{emptyText}</td></tr>
 			{/if}
 		</tbody>
 	</table>
 </div>
 
 {#if showCols}
-	<div class="overlay" onclick={() => (showCols = false)}>
+	<div class="overlay" onclick={() => (showCols = false)} ondragover={(e) => e.preventDefault()} ondrop={(e) => e.preventDefault()}>
 		<div class="modal" role="dialog" aria-modal="true" onclick={(e) => e.stopPropagation()}>
 			<h2>列设置</h2>
 			<p class="hint">勾选要显示的列，拖动调整顺序</p>
@@ -134,7 +134,7 @@
 					class:dragging={dragIndex === i}
 					class:dragover={dragOver === i && dragIndex !== i}
 					draggable="true"
-					ondragstart={() => (dragIndex = i)}
+					ondragstart={(e) => { e.dataTransfer.setData('text/plain', ''); dragIndex = i; }}
 					ondragover={(e) => { e.preventDefault(); dragOver = i; }}
 					ondragend={() => { dragIndex = -1; dragOver = -1; }}
 					ondrop={(e) => { e.preventDefault(); reorder(dragIndex, i); dragIndex = -1; dragOver = -1; }}

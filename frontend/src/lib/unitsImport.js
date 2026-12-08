@@ -32,14 +32,17 @@ export function parseUnitRows(rows, existing = new Set()) {
 			}
 			continue;
 		}
-		if (seenInFile.has(name)) {
-			const msg = `第 ${i + 1} 行：名称「${name}」与第 ${seenInFile.get(name)} 行重复`;
+		// 文件内/库内重复均按大小写不敏感判定（对齐后端 to_lowercase 去重与 ci 唯一键）；
+		// existing 由调用方以小写构建
+		const lname = name.toLowerCase();
+		if (seenInFile.has(lname)) {
+			const msg = `第 ${i + 1} 行：名称「${name}」与第 ${seenInFile.get(lname)} 行重复`;
 			out.errors.push(msg);
 			out.problems.push({ rowNo: i + 1, cols, reason: msg });
 			continue;
 		}
-		seenInFile.set(name, i + 1);
-		if (existing.has(name)) {
+		seenInFile.set(lname, i + 1);
+		if (existing.has(lname)) {
 			const msg = `第 ${i + 1} 行：「${name}」已存在，导入时将跳过`;
 			out.warnings.push(msg);
 			out.problems.push({ rowNo: i + 1, cols, reason: msg });

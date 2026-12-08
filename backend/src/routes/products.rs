@@ -1,5 +1,5 @@
 use axum::extract::{Path, Query, State};
-use axum::routing::{delete, get, post, put};
+use axum::routing::get;
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -222,24 +222,6 @@ async fn create(
     if name.is_empty() {
         return Err(AppError::BadRequest("商品名称不能为空".into()));
     }
-    let cat: Option<(i64,)> = sqlx::query_as("SELECT id FROM categories WHERE id = ?")
-        .bind(p.category_id)
-        .fetch_optional(&state.db)
-        .await?;
-    if cat.is_none() {
-        return Err(AppError::NotFound("分类不存在".into()));
-    }
-    let dup: Option<(i64,)> =
-        sqlx::query_as("SELECT id FROM products WHERE name = ? AND category_id = ?")
-            .bind(&name)
-            .bind(p.category_id)
-            .fetch_optional(&state.db)
-            .await?;
-    if dup.is_some() {
-        return Err(AppError::BadRequest(format!(
-            "该分类下已存在同名商品「{name}」"
-        )));
-    }
 
     let unit = p
         .unit
@@ -250,20 +232,6 @@ async fn create(
         .to_string();
     if unit.is_empty() {
         return Err(AppError::BadRequest("基本单位不能为空".into()));
-    }
-    {
-        let u: Option<(String,)> = sqlx::query_as("SELECT unit_type FROM units WHERE name = ?")
-            .bind(&unit)
-            .fetch_optional(&state.db)
-            .await?;
-        let (ut,) = u.ok_or_else(|| {
-            AppError::BadRequest(format!("单位「{unit}」不存在，请先在单位维护中添加"))
-        })?;
-        if ut != ty {
-            return Err(AppError::BadRequest(format!(
-                "单位「{unit}」与商品类型不匹配"
-            )));
-        }
     }
 
     let spec = p.spec.as_deref().map(str::trim).unwrap_or("").to_string();
@@ -283,8 +251,41 @@ async fn create(
     let code = format!("SP{:010}", n);
 
     let id = {
-        // 商品与条码在同一事务写入，避免半截数据；条码唯一键冲突映射为 400
+        // 商品与条码在同一事务写入，避免半截数据；条码唯一键冲突映射为 400。
+        // 分类/单位存在性检查与写入同事务且被引用行 FOR UPDATE：
+        // 与"删除分类、单位改名/删除"（均锁被引用行）串行化，
+        // 防止检查通过后被引用对象被并发修改/删除产生悬空引用
         let mut tx = state.db.begin().await?;
+        let cat: Option<(i64,)> = sqlx::query_as("SELECT id FROM categories WHERE id = ? FOR UPDATE")
+            .bind(p.category_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+        if cat.is_none() {
+            return Err(AppError::NotFound("分类不存在".into()));
+        }
+        let dup: Option<(i64,)> =
+            sqlx::query_as("SELECT id FROM products WHERE name = ? AND category_id = ?")
+                .bind(&name)
+                .bind(p.category_id)
+                .fetch_optional(&mut *tx)
+                .await?;
+        if dup.is_some() {
+            return Err(AppError::BadRequest(format!(
+                "该分类下已存在同名商品「{name}」"
+            )));
+        }
+        let u: Option<(String,)> = sqlx::query_as("SELECT unit_type FROM units WHERE name = ? FOR UPDATE")
+            .bind(&unit)
+            .fetch_optional(&mut *tx)
+            .await?;
+        let (ut,) = u.ok_or_else(|| {
+            AppError::BadRequest(format!("单位「{unit}」不存在，请先在单位维护中添加"))
+        })?;
+        if ut != ty {
+            return Err(AppError::BadRequest(format!(
+                "单位「{unit}」与商品类型不匹配"
+            )));
+        }
         let res = sqlx::query(
             "INSERT INTO products (code, name, category_id, product_type, unit, spec, created_by, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         )
@@ -369,26 +370,6 @@ async fn update(
     if name.is_empty() {
         return Err(AppError::BadRequest("商品名称不能为空".into()));
     }
-    let cat: Option<(i64,)> = sqlx::query_as("SELECT id FROM categories WHERE id = ?")
-        .bind(p.category_id)
-        .fetch_optional(&state.db)
-        .await?;
-    if cat.is_none() {
-        return Err(AppError::NotFound("分类不存在".into()));
-    }
-    let dup: Option<(i64,)> = sqlx::query_as(
-        "SELECT id FROM products WHERE name = ? AND category_id = ? AND id <> ?",
-    )
-    .bind(&name)
-    .bind(p.category_id)
-    .bind(id)
-    .fetch_optional(&state.db)
-    .await?;
-    if dup.is_some() {
-        return Err(AppError::BadRequest(format!(
-            "该分类下已存在同名商品「{name}」"
-        )));
-    }
 
     let unit = p
         .unit
@@ -400,10 +381,42 @@ async fn update(
     if unit.is_empty() {
         return Err(AppError::BadRequest("基本单位不能为空".into()));
     }
+
+    let spec = p.spec.as_deref().map(str::trim).unwrap_or("").to_string();
+
+    let bc_list = normalize_barcodes(p.barcode.clone(), p.barcodes.clone())?;
+    check_barcodes_unique(&state, &bc_list, id).await?;
+    // 商品更新与条码重写在同一事务，避免半截数据；条码唯一键冲突映射为 400。
+    // 分类/单位存在性检查与写入同事务且被引用行 FOR UPDATE：
+    // 与"删除分类、单位改名/删除"（均锁被引用行）串行化，防止悬空引用
     {
-        let u: Option<(String,)> = sqlx::query_as("SELECT unit_type FROM units WHERE name = ?")
+        let mut tx = state.db.begin().await?;
+        // 锁序须与"删除分类/单位改名删除"一致：分类→单位→商品自身行。
+        // 若先锁商品自身行，则当商品仍属被删分类/被改名单位时，
+        // 与 T2 的「锁 C/U → 扫描 products」形成锁序反转死锁环
+        let cat: Option<(i64,)> = sqlx::query_as("SELECT id FROM categories WHERE id = ? FOR UPDATE")
+            .bind(p.category_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+        if cat.is_none() {
+            return Err(AppError::NotFound("分类不存在".into()));
+        }
+        let dup: Option<(i64,)> = sqlx::query_as(
+            "SELECT id FROM products WHERE name = ? AND category_id = ? AND id <> ?",
+        )
+        .bind(&name)
+        .bind(p.category_id)
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if dup.is_some() {
+            return Err(AppError::BadRequest(format!(
+                "该分类下已存在同名商品「{name}」"
+            )));
+        }
+        let u: Option<(String,)> = sqlx::query_as("SELECT unit_type FROM units WHERE name = ? FOR UPDATE")
             .bind(&unit)
-            .fetch_optional(&state.db)
+            .fetch_optional(&mut *tx)
             .await?;
         let (ut,) = u.ok_or_else(|| {
             AppError::BadRequest(format!("单位「{unit}」不存在，请先在单位维护中添加"))
@@ -413,15 +426,16 @@ async fn update(
                 "单位「{unit}」与商品类型不匹配"
             )));
         }
-    }
-
-    let spec = p.spec.as_deref().map(str::trim).unwrap_or("").to_string();
-
-    let bc_list = normalize_barcodes(p.barcode.clone(), p.barcodes.clone())?;
-    check_barcodes_unique(&state, &bc_list, id).await?;
-    // 商品更新与条码重写在同一事务，避免半截数据；条码唯一键冲突映射为 400
-    {
-        let mut tx = state.db.begin().await?;
+        // 锁商品自身行：并发编辑同一商品时串行化，避免条码「全删重插」交错
+        // 产生多条 is_primary=1（(product_id,is_primary) 无唯一约束，列表子查询任取其一）；
+        // 兼作并发删除兜底（影响 0 行/查无 → 404）
+        let self_row: Option<(i64,)> = sqlx::query_as("SELECT id FROM products WHERE id = ? FOR UPDATE")
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?;
+        if self_row.is_none() {
+            return Err(AppError::NotFound("商品不存在".into()));
+        }
         let res = sqlx::query(
             "UPDATE products SET name = ?, category_id = ?, unit = ?, spec = ?, updated_by = ? WHERE id = ?",
         )

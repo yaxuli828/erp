@@ -1,5 +1,4 @@
 <script>
-	import { goto } from '$app/navigation';
 	import { api } from '$lib/api';
 	import { session } from '$lib/session.svelte.js';
 	import DataTable from '$lib/DataTable.svelte';
@@ -34,10 +33,12 @@
 	async function load() {
 		try {
 			[roles, perms] = await Promise.all([api('/api/roles'), api('/api/permissions')]);
+			error = '';
 		} catch (e) {
-			// 401 由 api.js 统一跳转登录页；403 回首页
-			if (e.status === 403) await goto('/');
-			else error = e.message;
+			// 401 由 api.js 统一跳转登录页。
+			// 403 不能回跳首页：守卫会把无首页权限的用户弹回本页，形成无限重定向；
+			// 改为页内提示
+			error = e.status === 403 ? '没有查看角色/权限的权限，请联系管理员开通' : e.message;
 		}
 	}
 
@@ -54,6 +55,11 @@
 	);
 	const totalPages = $derived(Math.max(1, Math.ceil(filteredRoles.length / pageSize)));
 	const paged = $derived(filteredRoles.slice((page - 1) * pageSize, page * pageSize));
+
+	// 删除角色后列表变短时钳制页码，防止停在越界页显示空白
+	$effect(() => {
+		if (page > totalPages) page = totalPages;
+	});
 
 	function doSearch() {
 		applied = query;
@@ -100,6 +106,8 @@
 	}
 
 	async function saveRole() {
+		// 按钮 disabled 不阻断回车触发的隐式提交，守卫防重复请求
+		if (saving) return;
 		if (!roleForm.code.trim()) {
 			showToast('角色编码不能为空');
 			return;
@@ -146,13 +154,19 @@
 		}
 	}
 
+	let roleDeleting = false;
 	async function deleteRole(r) {
+		// 在途守卫：请求期间双击会让第二个 DELETE 返回 404，假错误提示覆盖成功提示
+		if (roleDeleting) return;
+		roleDeleting = true;
 		try {
 			await api(`/api/roles/${r.id}`, { method: 'DELETE' });
 			showToast('角色已删除');
 			await load();
 		} catch (e) {
 			showToast(e.message);
+		} finally {
+			roleDeleting = false;
 		}
 	}
 
@@ -283,7 +297,7 @@
 </div>
 
 {#if showRole}
-	<div class="overlay" onclick={closeRole}>
+	<div class="overlay" onclick={closeRole} ondragover={(e) => e.preventDefault()} ondrop={(e) => e.preventDefault()}>
 		<div class="modal xwide" role="dialog" aria-modal="true" onclick={(e) => e.stopPropagation()}>
 			{#if toast}<div class="toast" role="alert">{toast}</div>{/if}>
 			<h2>{roleEditId ? '配置权限' : '新增角色'}</h2>
@@ -305,7 +319,7 @@
 {/if}
 
 {#if showPerm}
-	<div class="overlay" onclick={closePerm}>
+	<div class="overlay" onclick={closePerm} ondragover={(e) => e.preventDefault()} ondrop={(e) => e.preventDefault()}>
 		<div class="modal xwide" role="dialog" aria-modal="true" onclick={(e) => e.stopPropagation()}>
 			{#if toast}<div class="toast" role="alert">{toast}</div>{/if}>
 			<h2>配置权限 - {permRoleName}</h2>
