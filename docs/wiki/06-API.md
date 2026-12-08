@@ -76,11 +76,11 @@ Base URL：`http://localhost:8080`（前端 dev 经 Vite 代理 `/api`）。
 
 | 方法 | 路径 | 所需权限 | 说明 |
 |---|---|---|---|
-| GET | `/api/products?category_id=&q=` | `menu:maintenance` | 列表；q 模糊匹配 名称/规格/条码；支持可选分页；**category_id 过滤含后代**（点一级/二级分类列出其下所有层级挂载的商品，三级精确匹配；分类最多三级，SQL 递归两层实现，Node 端一致） |
-| POST | `/api/products` | `btn:maintenance:create_weight` 或 `create_count`（按 product_type） | `{name, category_id, product_type, unit, spec?, barcode?, barcodes?[]}`；同分类重名/单位类型不匹配/条码重复 400；**分类必须为三级分类**（非三级 400「商品只能挂在三级分类下」，不存在 404）；自动编码 SP+10 位（序号表原子取号）；分类/单位存在性检查在事务内 `FOR UPDATE`（Node 端同样实现） |
-| GET | `/api/products/{id}` | `menu:maintenance` | 商品 + 全部条码 `barcodes[]`（主条码在前） |
-| PUT | `/api/products/{id}` | `btn:maintenance:update` | 请求体同 POST（**`product_type` 必填**，但更新时不改写该列）；类型不可改；**分类必须为三级分类**（同 POST 校验）；条码全删重插；事务内锁序 分类→单位→商品自身行（Node 端同样实现），并发删除时 `affectedRows=0` → 404 |
-| DELETE | `/api/products/{id}` | `btn:maintenance:delete` | 级联删条码，204 |
+| GET | `/api/products?category_id=&q=` | `menu:maintenance` | 列表；q 模糊匹配 名称/规格/条码；支持可选分页；**category_id 过滤含后代**（点一级/二级分类列出其下所有层级挂载的商品，三级精确匹配；分类最多三级，SQL 递归两层实现，Node 端一致）；行内含 `brand`/`multi_unit`/`units_count` |
+| POST | `/api/products` | `btn:maintenance:create_weight` 或 `create_count`（按 product_type） | `{name, category_id, product_type, unit, spec?, brand?, barcode?, barcodes?[], multi_unit?, units?[]}`；同分类重名/单位类型不匹配/条码重复 400；**分类必须为三级分类**（非三级 400「商品只能挂在三级分类下」，不存在 404）；自动编码 SP+10 位（序号表原子取号）；分类/单位存在性检查在事务内 `FOR UPDATE`（Node 端同样实现）；**多单位**：`multi_unit=true` 时 `units[]`（`{to_unit, qty?}` 计重首级为 `{to_unit, gross_weight, tare_weight}`）按链校验——首级源=基本单位、后续级源=上一级目标、单位不重复、计重商品首级 计重→计数（净重=毛重-皮重 自动算）其余级 计数→计数（qty>0），**计重→计重 400**（units 内置 base_rate 已覆盖）；开启但空链 400 |
+| GET | `/api/products/{id}` | `menu:maintenance` | 商品 + 全部条码 `barcodes[]`（主条码在前）+ 多单位转换链 `units[]`（`sort_order/from_unit/to_unit/qty/gross_weight/tare_weight/net_weight`，按级序） |
+| PUT | `/api/products/{id}` | `btn:maintenance:update` | 请求体同 POST（**`product_type` 必填**，但更新时不改写该列）；类型不可改；**分类必须为三级分类**（同 POST 校验）；条码全删重插；**多单位转换链全删重插**（`multi_unit=false` 或空 `units` 时只清不写）；事务内锁序 分类→单位→商品自身行（Node 端同样实现），并发删除时 `affectedRows=0` → 404 |
+| DELETE | `/api/products/{id}` | `btn:maintenance:delete` | 级联删条码与多单位转换链（FK CASCADE），204 |
 
 ## 批次模版 `/api/batch-templates`
 

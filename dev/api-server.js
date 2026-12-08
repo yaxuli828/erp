@@ -908,9 +908,10 @@ async function handle(req, res, url, body) {
 
 	// ---- 商品 ----
 	const PROD_SELECT = `SELECT p.id, p.code, p.name, p.category_id, c.name AS category_name, p.product_type,
-		p.unit, p.spec, p.brand,
+		p.unit, p.spec, p.brand, p.multi_unit,
 		(SELECT pb.barcode FROM product_barcodes pb WHERE pb.product_id = p.id AND pb.is_primary = 1 LIMIT 1) AS barcode,
 		(SELECT COUNT(*) FROM product_barcodes pb WHERE pb.product_id = p.id AND pb.is_primary = 0) AS extra_count,
+		(SELECT COUNT(*) FROM product_units pu WHERE pu.product_id = p.id) AS units_count,
 		p.created_by, p.updated_by,
 		DATE_FORMAT(p.created_at, '%Y-%m-%dT%H:%i:%s') AS created_at,
 		DATE_FORMAT(p.updated_at, '%Y-%m-%dT%H:%i:%s') AS updated_at
@@ -940,6 +941,66 @@ async function handle(req, res, url, body) {
 				[it.barcode, excludeProductId || 0]
 			);
 			if (dup.length) throw new ApiError(400, `条码「${it.barcode}」已被其他商品使用`);
+		}
+	}
+
+	// 多单位转换链：校验并归一化（须在事务连接上调用，被引用单位行 FOR UPDATE，
+	// 与 Rust 端 validate_unit_chain 同规则同文案）。
+	// 规则：首级源单位固定为基本单位、后续级源单位为上一级目标；整条链单位不得重复；
+	// 计重商品首级 计重→计数（毛重/皮重 > 0 且毛重 > 皮重，净重自动算），后续级 计数→计数（qty > 0）；
+	// 计数商品各级 计数→计数（qty > 0）；不允许 计重→计重（units 内置 base_rate，/api/units/convert 已覆盖）
+	async function validateUnitChain(conn, productType, baseUnit, units) {
+		const list = Array.isArray(units) ? units : [];
+		if (!list.length) throw new ApiError(400, '请至少配置一级多单位转换');
+		const out = [];
+		const used = new Set([baseUnit]);
+		let prevTo = baseUnit;
+		for (let i = 0; i < list.length; i++) {
+			const u = list[i] || {};
+			const to = String(u.to_unit ?? '').trim();
+			if (!to) throw new ApiError(400, `第 ${i + 1} 级转换的目标单位不能为空`);
+			if (used.has(to)) throw new ApiError(400, `转换链中单位「${to}」重复`);
+			used.add(to);
+			const [fromRows] = await conn.query('SELECT unit_type FROM units WHERE name = ? FOR UPDATE', [prevTo]);
+			if (!fromRows.length) throw new ApiError(400, `单位「${prevTo}」不存在，请先在单位维护中添加`);
+			const fromType = fromRows[0].unit_type;
+			const [toRows] = await conn.query('SELECT unit_type FROM units WHERE name = ? FOR UPDATE', [to]);
+			if (!toRows.length) throw new ApiError(400, `单位「${to}」不存在，请先在单位维护中添加`);
+			const toType = toRows[0].unit_type;
+			let qty = 0;
+			let gross = null;
+			let tare = null;
+			let net = null;
+			if (productType === 'weight' && i === 0) {
+				// 计重商品首级：计重→计数，输入毛重/皮重，净重自动算
+				if (fromType !== 'weight') throw new ApiError(400, '计重商品的基本单位须为计重单位');
+				if (toType === 'weight') throw new ApiError(400, '计重单位之间已有内置换算比例，无需建立计重到计重的转换');
+				gross = Number(u.gross_weight);
+				tare = Number(u.tare_weight);
+				if (!(gross > 0)) throw new ApiError(400, '毛重须大于 0');
+				if (!(tare > 0)) throw new ApiError(400, '皮重须大于 0');
+				if (!(gross > tare)) throw new ApiError(400, '毛重须大于皮重');
+				net = gross - tare;
+			} else {
+				// 其余级（及计数商品全部级）：计数→计数 的数量倍数
+				if (toType === 'weight') throw new ApiError(400, '计数类转换只能使用计数单位');
+				if (fromType !== 'count' || toType !== 'count') throw new ApiError(400, `第 ${i + 1} 级转换须为计数单位之间的转换`);
+				qty = Number(u.qty);
+				if (!(qty > 0)) throw new ApiError(400, `第 ${i + 1} 级转换的数量倍数须大于 0`);
+			}
+			out.push({ sort_order: i, from_unit: prevTo, to_unit: to, qty, gross_weight: gross, tare_weight: tare, net_weight: net });
+			prevTo = to;
+		}
+		return out;
+	}
+
+	// 转换链行插入（须在事务连接上执行）
+	async function insertUnitChain(conn, productId, chain, username) {
+		for (const r of chain) {
+			await conn.query(
+				'INSERT INTO product_units (product_id, sort_order, from_unit, to_unit, qty, gross_weight, tare_weight, net_weight, created_by, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+				[productId, r.sort_order, r.from_unit, r.to_unit, r.qty, r.gross_weight, r.tare_weight, r.net_weight, username, username]
+			);
 		}
 	}
 
@@ -1032,9 +1093,12 @@ async function handle(req, res, url, body) {
 			if (u[0].unit_type !== want) {
 				throw new ApiError(400, `单位「${unit}」是${u[0].unit_type === 'weight' ? '计重' : '计数'}单位，与商品类型不匹配`);
 			}
+			// 多单位转换链：事务内校验归一化（单位行 FOR UPDATE），与商品同事务落库
+			const multi = body.multi_unit === true;
+			const chain = multi ? await validateUnitChain(conn, type, unit, body.units) : [];
 			const [ins] = await conn.query(
-				'INSERT INTO products (code, name, category_id, product_type, unit, spec, brand, created_by, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-				[code, name, cid, type, unit, String(body.spec ?? '').trim(), String(body.brand ?? '').trim(), auth.username, auth.username]
+				'INSERT INTO products (code, name, category_id, product_type, unit, spec, brand, multi_unit, created_by, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+				[code, name, cid, type, unit, String(body.spec ?? '').trim(), String(body.brand ?? '').trim(), multi, auth.username, auth.username]
 			).catch((e) => {
 				// 同分类同名唯一键兜底：并发竞态时映射为 400
 				if (e.code === 'ER_DUP_ENTRY') throw new ApiError(400, `该分类下已存在同名商品「${name}」`);
@@ -1052,6 +1116,8 @@ async function handle(req, res, url, body) {
 					throw e;
 				}
 			}
+			// 多单位转换链落库（未开启多单位时 chain 为空，不写）
+			await insertUnitChain(conn, insertId, chain, auth.username);
 			await conn.commit();
 		} catch (e) {
 			await conn.rollback();
@@ -1074,7 +1140,11 @@ async function handle(req, res, url, body) {
 				'SELECT barcode FROM product_barcodes WHERE product_id = ? ORDER BY is_primary DESC, id',
 				[id]
 			);
-			return send(res, 200, { ...rows[0], barcodes: pbs.map((x) => x.barcode) });
+			const [pus] = await pool.query(
+				'SELECT sort_order, from_unit, to_unit, qty, gross_weight, tare_weight, net_weight FROM product_units WHERE product_id = ? ORDER BY sort_order',
+				[id]
+			);
+			return send(res, 200, { ...rows[0], barcodes: pbs.map((x) => x.barcode), units: pus });
 		}
 		if (m === 'PUT') {
 			await requirePerm(auth, 'btn:maintenance:update');
@@ -1125,10 +1195,14 @@ async function handle(req, res, url, body) {
 				if (u[0].unit_type !== (type === 'weight' ? 'weight' : 'count')) {
 					throw new ApiError(400, `单位「${unit}」与商品类型不匹配`);
 				}
+				// 多单位转换链：事务内校验归一化（单位行 FOR UPDATE）。
+				// 须在商品自身行写入前完成，保持「分类→单位→商品」锁序与 Rust 端一致
+				const multi = body.multi_unit === true;
+				const chain = multi ? await validateUnitChain(conn, type, unit, body.units) : [];
 				// 商品自身行锁兼作并发删除兜底：影响 0 行时不能返回 200 空体（Rust 为 404）
 				const [upd] = await conn.query(
-					'UPDATE products SET name = ?, category_id = ?, unit = ?, spec = ?, brand = ?, updated_by = ? WHERE id = ?',
-					[name, cid, unit, String(body.spec ?? '').trim(), String(body.brand ?? '').trim(), auth.username, id]
+					'UPDATE products SET name = ?, category_id = ?, unit = ?, spec = ?, brand = ?, multi_unit = ?, updated_by = ? WHERE id = ?',
+					[name, cid, unit, String(body.spec ?? '').trim(), String(body.brand ?? '').trim(), multi, auth.username, id]
 				).catch((e) => {
 					// 同分类同名唯一键兜底：并发竞态时映射为 400
 					if (e.code === 'ER_DUP_ENTRY') throw new ApiError(400, `该分类下已存在同名商品「${name}」`);
@@ -1147,6 +1221,9 @@ async function handle(req, res, url, body) {
 						throw e;
 					}
 				}
+				// 重写多单位转换链：先清旧行再按新链写入（未开启多单位时只清不写）
+				await conn.query('DELETE FROM product_units WHERE product_id = ?', [id]);
+				await insertUnitChain(conn, id, chain, auth.username);
 				await conn.commit();
 			} catch (e) {
 				await conn.rollback();

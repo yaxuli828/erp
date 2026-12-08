@@ -26,6 +26,10 @@ pub struct Product {
     pub unit: String,
     pub spec: String,
     pub brand: String,
+    /// 是否开启多单位
+    pub multi_unit: bool,
+    /// 多单位转换链级数（0 = 未开启或未配置）
+    pub units_count: i64,
     pub barcode: Option<String>,
     pub extra_count: i64,
     pub created_by: String,
@@ -35,7 +39,8 @@ pub struct Product {
 }
 
 const SELECT_ALL: &str = "SELECT p.id, p.code, p.name, p.category_id, c.name AS category_name, p.product_type,
-        p.unit, p.spec, p.brand,
+        p.unit, p.spec, p.brand, p.multi_unit,
+        (SELECT COUNT(*) FROM product_units pu WHERE pu.product_id = p.id) AS units_count,
         (SELECT pb.barcode FROM product_barcodes pb WHERE pb.product_id = p.id AND pb.is_primary = 1 LIMIT 1) AS barcode,
         (SELECT COUNT(*) FROM product_barcodes pb WHERE pb.product_id = p.id AND pb.is_primary = 0) AS extra_count,
         p.created_by, p.updated_by,
@@ -71,6 +76,182 @@ pub struct ProductInput {
     /// 附加条码列表
     #[serde(default)]
     pub barcodes: Option<Vec<String>>,
+    /// 是否开启多单位（缺省 false）
+    #[serde(default)]
+    pub multi_unit: Option<bool>,
+    /// 多单位转换链（仅 multi_unit=true 时有效；首级源单位固定为基本单位，
+    /// 后续级源单位为上一级目标单位，故入参只需给目标单位与数值）
+    #[serde(default)]
+    pub units: Option<Vec<UnitInput>>,
+}
+
+/// 多单位转换链单级入参：源单位由链上位置决定（首级=基本单位，后续=上一级目标）
+#[derive(Debug, Deserialize)]
+pub struct UnitInput {
+    /// 目标单位名（须在单位维护中存在）
+    pub to_unit: String,
+    /// 数量倍数：1 个 to_unit = qty 个 from_unit（计重首级无意义，忽略）
+    #[serde(default)]
+    pub qty: Option<f64>,
+    /// 毛重（仅计重商品首级）
+    #[serde(default)]
+    pub gross_weight: Option<f64>,
+    /// 皮重（仅计重商品首级）
+    #[serde(default)]
+    pub tare_weight: Option<f64>,
+}
+
+/// 归一化后的转换链单级（落库用）
+#[derive(Debug)]
+struct UnitChainRow {
+    sort_order: i64,
+    from_unit: String,
+    to_unit: String,
+    qty: f64,
+    gross_weight: Option<f64>,
+    tare_weight: Option<f64>,
+    net_weight: Option<f64>,
+}
+
+/// 校验并归一化多单位转换链（须在事务内调用；被引用单位行 FOR UPDATE，
+/// 与"单位改名/删除"串行化，防止悬空引用）。
+/// 规则：首级源单位固定为基本单位、后续级源单位为上一级目标；整条链单位不得重复；
+/// 计重商品首级 计重→计数（毛重/皮重 > 0 且毛重 > 皮重，净重自动算），后续级 计数→计数（qty > 0）；
+/// 计数商品各级 计数→计数（qty > 0）；不允许 计重→计重（units 内置 base_rate，/api/units/convert 已覆盖）。
+async fn validate_unit_chain(
+    tx: &mut sqlx::Transaction<'_, sqlx::MySql>,
+    product_type: &str,
+    base_unit: &str,
+    units: &[UnitInput],
+) -> AppResult<Vec<UnitChainRow>> {
+    if units.is_empty() {
+        return Err(AppError::BadRequest("请至少配置一级多单位转换".into()));
+    }
+    let mut out: Vec<UnitChainRow> = Vec::new();
+    let mut used: std::collections::HashSet<String> = std::collections::HashSet::new();
+    used.insert(base_unit.to_string());
+    let mut prev_to = base_unit.to_string();
+    for (i, u) in units.iter().enumerate() {
+        let to = u.to_unit.trim();
+        if to.is_empty() {
+            return Err(AppError::BadRequest(format!(
+                "第 {} 级转换的目标单位不能为空",
+                i + 1
+            )));
+        }
+        if !used.insert(to.to_string()) {
+            return Err(AppError::BadRequest(format!(
+                "转换链中单位「{to}」重复"
+            )));
+        }
+        // 源/目标单位须存在并锁定（首级源为基本单位，调用方已锁过，重复加锁幂等）
+        let from_row: Option<(String,)> =
+            sqlx::query_as("SELECT unit_type FROM units WHERE name = ? FOR UPDATE")
+                .bind(prev_to.as_str())
+                .fetch_optional(&mut **tx)
+                .await?;
+        let (from_type,) = from_row.ok_or_else(|| {
+            AppError::BadRequest(format!(
+                "单位「{prev_to}」不存在，请先在单位维护中添加"
+            ))
+        })?;
+        let to_row: Option<(String,)> =
+            sqlx::query_as("SELECT unit_type FROM units WHERE name = ? FOR UPDATE")
+                .bind(to)
+                .fetch_optional(&mut **tx)
+                .await?;
+        let (to_type,) = to_row.ok_or_else(|| {
+            AppError::BadRequest(format!(
+                "单位「{to}」不存在，请先在单位维护中添加"
+            ))
+        })?;
+
+        let (qty, gross, tare, net) = if product_type == "weight" && i == 0 {
+            // 计重商品首级：计重→计数，输入毛重/皮重，净重自动算
+            if from_type != "weight" {
+                return Err(AppError::BadRequest(
+                    "计重商品的基本单位须为计重单位".into(),
+                ));
+            }
+            if to_type == "weight" {
+                return Err(AppError::BadRequest(
+                    "计重单位之间已有内置换算比例，无需建立计重到计重的转换".into(),
+                ));
+            }
+            let gross = u.gross_weight.unwrap_or(0.0);
+            let tare = u.tare_weight.unwrap_or(0.0);
+            if !(gross > 0.0) {
+                return Err(AppError::BadRequest("毛重须大于 0".into()));
+            }
+            if !(tare > 0.0) {
+                return Err(AppError::BadRequest("皮重须大于 0".into()));
+            }
+            if !(gross > tare) {
+                return Err(AppError::BadRequest("毛重须大于皮重".into()));
+            }
+            (0.0, Some(gross), Some(tare), Some(gross - tare))
+        } else {
+            // 其余级（及计数商品全部级）：计数→计数 的数量倍数
+            if to_type == "weight" {
+                return Err(AppError::BadRequest(
+                    "计数类转换只能使用计数单位".into(),
+                ));
+            }
+            if from_type != "count" || to_type != "count" {
+                return Err(AppError::BadRequest(format!(
+                    "第 {} 级转换须为计数单位之间的转换",
+                    i + 1
+                )));
+            }
+            let qty = u.qty.unwrap_or(0.0);
+            if !(qty > 0.0) {
+                return Err(AppError::BadRequest(format!(
+                    "第 {} 级转换的数量倍数须大于 0",
+                    i + 1
+                )));
+            }
+            (qty, None, None, None)
+        };
+
+        out.push(UnitChainRow {
+            sort_order: i as i64,
+            from_unit: prev_to.clone(),
+            to_unit: to.to_string(),
+            qty,
+            gross_weight: gross,
+            tare_weight: tare,
+            net_weight: net,
+        });
+        prev_to = to.to_string();
+    }
+    Ok(out)
+}
+
+/// 转换链落库行插入（须在事务连接上执行）
+async fn insert_unit_chain(
+    tx: &mut sqlx::Transaction<'_, sqlx::MySql>,
+    product_id: i64,
+    chain: &[UnitChainRow],
+    username: &str,
+) -> AppResult<()> {
+    for r in chain {
+        sqlx::query(
+            "INSERT INTO product_units (product_id, sort_order, from_unit, to_unit, qty, gross_weight, tare_weight, net_weight, created_by, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(product_id)
+        .bind(r.sort_order)
+        .bind(&r.from_unit)
+        .bind(&r.to_unit)
+        .bind(r.qty)
+        .bind(r.gross_weight)
+        .bind(r.tare_weight)
+        .bind(r.net_weight)
+        .bind(username)
+        .bind(username)
+        .execute(&mut **tx)
+        .await?;
+    }
+    Ok(())
 }
 
 /// 条码录入归一化：去空、去重；无主条码时第一条升为主条码
@@ -303,8 +484,15 @@ async fn create(
                 "单位「{unit}」与商品类型不匹配"
             )));
         }
+        // 多单位转换链：事务内校验归一化（单位行 FOR UPDATE），与商品同事务落库
+        let multi = p.multi_unit.unwrap_or(false);
+        let chain = if multi {
+            validate_unit_chain(&mut tx, ty, &unit, p.units.as_deref().unwrap_or(&[])).await?
+        } else {
+            Vec::new()
+        };
         let res = sqlx::query(
-            "INSERT INTO products (code, name, category_id, product_type, unit, spec, brand, created_by, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO products (code, name, category_id, product_type, unit, spec, brand, multi_unit, created_by, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&code)
         .bind(&name)
@@ -313,6 +501,7 @@ async fn create(
         .bind(&unit)
         .bind(&spec)
         .bind(&brand)
+        .bind(multi)
         .bind(&auth.username)
         .bind(&auth.username)
         .execute(&mut *tx)
@@ -328,6 +517,8 @@ async fn create(
             Err(e) => return Err(e.into()),
         };
         insert_barcodes(&mut tx, id, &bc_list).await?;
+        // 多单位转换链落库（未开启多单位时 chain 为空，不写）
+        insert_unit_chain(&mut tx, id, &chain, &auth.username).await?;
         tx.commit().await?;
         id
     };
@@ -345,6 +536,20 @@ pub struct ProductDetail {
     pub product: Product,
     /// 全部条码（主条码在前）
     pub barcodes: Vec<String>,
+    /// 多单位转换链（按级序；未开启时为空）
+    pub units: Vec<ProductUnitOut>,
+}
+
+/// 转换链回包行（详情用）
+#[derive(Debug, sqlx::FromRow, Serialize)]
+pub struct ProductUnitOut {
+    pub sort_order: i64,
+    pub from_unit: String,
+    pub to_unit: String,
+    pub qty: f64,
+    pub gross_weight: Option<f64>,
+    pub tare_weight: Option<f64>,
+    pub net_weight: Option<f64>,
 }
 
 /// GET /api/products/{id} —— 单个商品（编辑弹窗加载，含全部条码）
@@ -366,7 +571,14 @@ async fn get_one(
     .fetch_all(&state.db)
     .await?;
     let barcodes: Vec<String> = barcode_rows.into_iter().map(|(b,)| b).collect();
-    Ok(Json(ProductDetail { product, barcodes }))
+    let unit_rows = sqlx::query_as::<_, ProductUnitOut>(
+        "SELECT sort_order, from_unit, to_unit, qty, gross_weight, tare_weight, net_weight
+         FROM product_units WHERE product_id = ? ORDER BY sort_order",
+    )
+    .bind(id)
+    .fetch_all(&state.db)
+    .await?;
+    Ok(Json(ProductDetail { product, barcodes, units: unit_rows }))
 }
 
 /// PUT /api/products/{id} —— 编辑商品（类型不可改，单位按现有类型校验）
@@ -452,6 +664,14 @@ async fn update(
                 "单位「{unit}」与商品类型不匹配"
             )));
         }
+        // 多单位转换链：事务内校验归一化（单位行 FOR UPDATE）。
+        // 须在锁商品自身行之前完成，保持「分类→单位→商品」锁序与删除/改名路径一致
+        let multi = p.multi_unit.unwrap_or(false);
+        let chain = if multi {
+            validate_unit_chain(&mut tx, &ty, &unit, p.units.as_deref().unwrap_or(&[])).await?
+        } else {
+            Vec::new()
+        };
         // 锁商品自身行：并发编辑同一商品时串行化，避免条码「全删重插」交错
         // 产生多条 is_primary=1（(product_id,is_primary) 无唯一约束，列表子查询任取其一）；
         // 兼作并发删除兜底（影响 0 行/查无 → 404）
@@ -463,13 +683,14 @@ async fn update(
             return Err(AppError::NotFound("商品不存在".into()));
         }
         let res = sqlx::query(
-            "UPDATE products SET name = ?, category_id = ?, unit = ?, spec = ?, brand = ?, updated_by = ? WHERE id = ?",
+            "UPDATE products SET name = ?, category_id = ?, unit = ?, spec = ?, brand = ?, multi_unit = ?, updated_by = ? WHERE id = ?",
         )
         .bind(&name)
         .bind(p.category_id)
         .bind(&unit)
         .bind(&spec)
         .bind(&brand)
+        .bind(multi)
         .bind(&auth.username)
         .bind(id)
         .execute(&mut *tx)
@@ -488,6 +709,12 @@ async fn update(
             .execute(&mut *tx)
             .await?;
         insert_barcodes(&mut tx, id, &bc_list).await?;
+        // 重写多单位转换链：先清旧行再按新链写入（未开启多单位时只清不写）
+        sqlx::query("DELETE FROM product_units WHERE product_id = ?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        insert_unit_chain(&mut tx, id, &chain, &auth.username).await?;
         tx.commit().await?;
     }
 

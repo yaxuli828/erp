@@ -13,7 +13,9 @@ erDiagram
     categories ||--o{ categories : "parent_id 自关联(level 1~3)"
     categories ||--o{ products : "category_id"
     units ||--o{ products : "unit 名称引用(类型须匹配)"
+    units ||--o{ product_units : "from_unit/to_unit 名称引用"
     products ||--o{ product_barcodes : "一品多条码 is_primary"
+    products ||--o{ product_units : "多单位转换链 sort_order"
 
     users {
         bigint id PK
@@ -70,12 +72,25 @@ erDiagram
         enum product_type "weight/count 不可改"
         string unit "引用 units.name"
         string spec
+        string brand
+        tinyint multi_unit "是否开启多单位"
     }
     product_barcodes {
         bigint id PK
         bigint product_id FK
         string barcode UK "全局唯一"
         tinyint is_primary
+    }
+    product_units {
+        bigint id PK
+        bigint product_id FK
+        int sort_order "链上级序 从0起"
+        string from_unit "引用 units.name"
+        string to_unit "引用 units.name"
+        double qty "1个to=qty个from(计重首级存0)"
+        double gross_weight "毛重(仅计重首级)"
+        double tare_weight "皮重(仅计重首级)"
+        double net_weight "净重=毛重-皮重(仅计重首级)"
     }
 ```
 
@@ -91,6 +106,7 @@ categories（parent_id 自关联，level 1~3）
 products ──> categories（category_id）
         ──> units（unit 名称引用，按 unit_type 校验）
         ──< product_barcodes（一品多条码，is_primary）
+        ──< product_units（多单位转换链，sort_order 级序；from/to 引用 units.name）
         ──< batch_product_templates（商品 1:1 绑定模版，product_id UNIQUE）
 batch_templates ──< batch_template_attrs（属性清单，同模版内属性名唯一）
              ──< batch_template_attr_options（枚举候选值，同属性内唯一）
@@ -124,6 +140,8 @@ batch_templates ──< batch_template_attrs（属性清单，同模版内属性
 | `000029_fix_dangling_category_refs` | 清理 000027 去重留下的悬空引用：子分类 parent_id 重映射到 MIN(id)；悬空商品连同条码删除；**幂等**（level 一致性由 000030 修复） |
 | `000030_fix_category_levels` | 分类 level 一致性修复：level 恒等于父级 level+1（顶级为 1，按祖先深度 CASE 计算，派生表包裹规避 1093）；**幂等** |
 | `000031_batch_templates` | 批次模版：4 表（`batch_templates` / `batch_template_attrs` / `batch_template_attr_options` / `batch_product_templates`，外键均 CASCADE，`product_id UNIQUE` 实现一商品一模版）+ 7 个权限点（`menu:batch_template` 挂 menu:products sort 4、按钮/数据点挂菜单下）；CREATE TABLE IF NOT EXISTS + INSERT IGNORE，**幂等** |
+| `000032_product_brand` | `products.brand` 列（品牌，可选文本，同 spec 处理方式） |
+| `000033_product_multi_unit` | 多单位：`products.multi_unit` 开关列 + `product_units` 转换链子表（`uq_pu_product_sort`；FK product CASCADE、from/to→units RESTRICT）；**幂等**（information_schema 判断后加列/建约束） |
 | `schema_migrations` | 由回放脚本自动维护的版本表（filename PK, applied_at），非业务表 |
 
 ## 3. 表结构摘要
@@ -166,10 +184,21 @@ batch_templates ──< batch_template_attrs（属性清单，同模版内属性
 | product_type | ENUM('weight','count')，**创建后不可改** |
 | unit | 单位名称字符串（引用 units.name，类型须与 product_type 匹配） |
 | spec | 规格 |
+| brand | 品牌（VARCHAR(128)，可选文本） |
+| multi_unit | TINYINT(1) 是否开启多单位（开启后 product_units 存转换链） |
 
 ### product_barcodes
 
 `product_id, barcode(全局 UNIQUE), is_primary`。一品多条码；主条码在应用层保证唯一。
+
+### product_units（多单位转换链，迁移 `000033`）
+
+一行 = 一级转换：`1 个 to_unit = qty 个 from_unit`。首级 `from_unit` 恒为商品基本单位，后续级 from = 上一级 to（应用层校验链式连续与单位不重复）。
+
+- 计重商品首级为 **计重→计数**：`gross_weight`/`tare_weight` 必填（>0 且毛>皮），`net_weight = 毛重 - 皮重` 应用层计算冗余存储，`qty` 存 0；后续级 计数→计数（`qty > 0`）。
+- 计数商品各级均为 计数→计数（`qty > 0`）。
+- **不允许 计重→计重**：units 内置 base_rate 比例，`/api/units/convert` 已覆盖两两换算。
+- FK：`product_id`→products CASCADE；`from_unit`/`to_unit`→units(name) RESTRICT（被链引用的单位不可删，与 products.unit 占用防护同口径）。`uq_pu_product_sort (product_id, sort_order)`。
 
 ### 批次模版四表（迁移 `000031`）
 

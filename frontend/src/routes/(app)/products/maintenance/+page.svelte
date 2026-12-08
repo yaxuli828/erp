@@ -27,14 +27,14 @@
 	// 弹窗：新增计重 / 计数商品
 	let showAdd = $state(false);
 	let addType = $state('count');
-	let addForm = $state({ name: '', category_id: 0, unit: '', spec: '', brand: '', barcode: '', extras: [] });
+	let addForm = $state({ name: '', category_id: 0, unit: '', spec: '', brand: '', barcode: '', extras: [], multi_unit: false, convRows: [] });
 	let units = $state([]);
 	let unitsOk = $state(false);
 
 	// 弹窗：编辑商品
 	let showEdit = $state(false);
 	let editProd = $state(null);
-	let editForm = $state({ name: '', category_id: 0, unit: '', spec: '', brand: '', barcode: '', extras: [] });
+	let editForm = $state({ name: '', category_id: 0, unit: '', spec: '', brand: '', barcode: '', extras: [], multi_unit: false, convRows: [] });
 	let editSaving = $state(false);
 
 	const unitItems = $derived(
@@ -111,7 +111,7 @@
 		addType = type;
 		// 左侧树当前选中的一/二级分类不可挂商品：仅当选中项是三级分类时才预填
 		const sel = cats.find((c) => c.id === selectedId);
-		addForm = { name: '', category_id: sel && sel.level === 3 ? selectedId : 0, unit: '', spec: '', brand: '', barcode: '', extras: [] };
+		addForm = { name: '', category_id: sel && sel.level === 3 ? selectedId : 0, unit: '', spec: '', brand: '', barcode: '', extras: [], multi_unit: false, convRows: [] };
 		showAdd = true;
 		// 单位下拉需要单位数据；无 menu:units 权限时降级为手输
 		loadUnits();
@@ -136,7 +136,15 @@
 				spec: prod.spec || '',
 				brand: prod.brand || '',
 				barcode: bcs[0] || '',
-				extras: bcs.slice(1)
+				extras: bcs.slice(1),
+				// 多单位转换链回显：源单位由链上位置推导（首级=基本单位），只回填目标与数值
+				multi_unit: !!prod.multi_unit,
+				convRows: (prod.units || []).map((u) => ({
+					to_unit: u.to_unit || '',
+					qty: u.qty ? String(u.qty) : '',
+					gross: u.gross_weight != null ? String(u.gross_weight) : '',
+					tare: u.tare_weight != null ? String(u.tare_weight) : ''
+				}))
 			};
 		} catch (e) {
 			if (seq !== editReqSeq) return;
@@ -177,6 +185,11 @@
 			showToast('请选择基本单位');
 			return;
 		}
+		const editConvErr = convError(editForm, editProd.product_type === 'weight');
+		if (editConvErr) {
+			showToast(editConvErr);
+			return;
+		}
 		editSaving = true;
 		try {
 			await api(`/api/products/${editProd.id}`, {
@@ -190,7 +203,9 @@
 					spec: editForm.spec,
 					brand: editForm.brand,
 					barcode: editForm.barcode,
-					barcodes: editForm.extras.filter((s) => s.trim())
+					barcodes: editForm.extras.filter((s) => s.trim()),
+					multi_unit: editForm.multi_unit,
+					units: convPayload(editForm, editProd.product_type === 'weight')
 				})
 			});
 			showToast('商品已保存');
@@ -218,6 +233,11 @@
 			showToast('请选择基本单位');
 			return;
 		}
+		const addConvErr = convError(addForm, addType === 'weight');
+		if (addConvErr) {
+			showToast(addConvErr);
+			return;
+		}
 		saving = true;
 		try {
 			await api('/api/products', {
@@ -230,7 +250,9 @@
 					brand: addForm.brand,
 					barcode: addForm.barcode,
 					barcodes: addForm.extras.filter((s) => s.trim()),
-					product_type: addType
+					product_type: addType,
+					multi_unit: addForm.multi_unit,
+					units: convPayload(addForm, addType === 'weight')
 				})
 			});
 			showToast(addType === 'weight' ? '计重商品已创建' : '计数商品已创建');
@@ -245,21 +267,77 @@
 
 	const typeName = (t) => (t === 'weight' ? '计重' : '计数');
 
+	// ---- 多单位转换链 ----
+	// 目标单位候选：计数单位（计重商品首级目标、计数商品各级目标都只能是计数单位；
+	// 计重→计重已有内置 base_rate 换算，不允许建立），并排除链中已用单位防重复
+	function convItems(form, i) {
+		const used = new Set();
+		if (form.unit) used.add(form.unit.trim());
+		form.convRows.forEach((r, j) => {
+			if (j !== i && r.to_unit) used.add(r.to_unit.trim());
+		});
+		return units
+			.filter((u) => u.unit_type === 'count' && !used.has(u.name))
+			.map((u) => ({ value: u.name, label: u.name }));
+	}
+
+	// 计重首级净重实时预览 = 毛重 - 皮重（与后端口径一致，保存时后端重算落库）
+	function convNet(row) {
+		const g = parseFloat(row.gross);
+		const t = parseFloat(row.tare);
+		return Number.isFinite(g) && Number.isFinite(t) && g > t ? String(g - t) : '';
+	}
+
+	// 保存前校验转换链，返回错误文案（空串 = 通过）；与后端 validate_unit_chain 同口径
+	function convError(form, isWeight) {
+		if (!form.multi_unit) return '';
+		if (!form.unit.trim()) return '请先选择基本单位';
+		if (!form.convRows.length) return '请至少添加一级转换';
+		const names = [form.unit.trim()];
+		for (let i = 0; i < form.convRows.length; i++) {
+			const r = form.convRows[i];
+			if (!r.to_unit.trim()) return `第 ${i + 1} 级转换请选择目标单位`;
+			names.push(r.to_unit.trim());
+			if (isWeight && i === 0) {
+				const g = parseFloat(r.gross);
+				const t = parseFloat(r.tare);
+				if (!(g > 0)) return '毛重须大于 0';
+				if (!(t > 0)) return '皮重须大于 0';
+				if (!(g > t)) return '毛重须大于皮重';
+			} else if (!(parseFloat(r.qty) > 0)) {
+				return `第 ${i + 1} 级转换的数量须大于 0`;
+			}
+		}
+		if (new Set(names).size !== names.length) return '转换链中单位重复';
+		return '';
+	}
+
+	// 提交载荷：源单位由后端按链上位置推导（首级=基本单位，后续=上一级目标），只传目标与数值
+	function convPayload(form, isWeight) {
+		if (!form.multi_unit) return [];
+		return form.convRows.map((r, i) =>
+			isWeight && i === 0
+				? { to_unit: r.to_unit.trim(), gross_weight: parseFloat(r.gross), tare_weight: parseFloat(r.tare) }
+				: { to_unit: r.to_unit.trim(), qty: parseFloat(r.qty) }
+		);
+	}
+
 	// 列宽为百分比（配合 DataTable fixed 模式）：序号 4% + 以下 96% = 100%，
 	// 固定列宽后切换左侧分类/搜索时列宽不再随内容抖动
 	const PROD_COLUMNS = [
 		{ key: 'code', label: '商品编码', width: '9%' },
-		{ key: 'name', label: '商品名称', width: '12%' },
+		{ key: 'name', label: '商品名称', width: '11%' },
 		{ key: 'category_name', label: '分类', width: '8%' },
 		{ key: 'product_type', label: '类型', width: '6%' },
 		{ key: 'unit', label: '基本单位', width: '5%' },
 		{ key: 'spec', label: '规格', width: '7%' },
 		{ key: 'brand', label: '品牌', width: '5%' },
-		{ key: 'barcode', label: '条码', width: '9%' },
+		{ key: 'multi_unit', label: '多单位', width: '4%' },
+		{ key: 'barcode', label: '条码', width: '8%' },
 		{ key: 'created_by', label: '建立人', width: '6%' },
-		{ key: 'created_at', label: '建立时间', width: '11%' },
+		{ key: 'created_at', label: '建立时间', width: '10%' },
 		{ key: 'updated_by', label: '修改人', width: '6%' },
-		{ key: 'updated_at', label: '最后修改时间', width: '12%' }
+		{ key: 'updated_at', label: '最后修改时间', width: '11%' }
 	];
 
 	load();
@@ -280,6 +358,8 @@
 	{:else if col.key === 'unit'}{row.unit || '-'}
 	{:else if col.key === 'spec'}{row.spec || '-'}
 	{:else if col.key === 'brand'}{row.brand || '-'}
+	{:else if col.key === 'multi_unit'}
+		{#if row.multi_unit}<span class="tag tag-c">是</span>{:else}<span class="dim">否</span>{/if}
 	{:else if col.key === 'barcode'}
 		{row.barcode || '-'}
 		{#if row.extra_count > 0}<span class="bc-more" title="另有 {row.extra_count} 条附加条码">+{row.extra_count}</span>{/if}
@@ -287,6 +367,44 @@
 	{:else if col.key === 'created_at'}{row.created_at || '-'}
 	{:else if col.key === 'updated_by'}{row.updated_by || '-'}
 	{:else if col.key === 'updated_at'}{row.updated_at || '-'}
+	{/if}
+{/snippet}
+
+{#snippet convEditor(form, isWeight)}
+	<label class="mu-switch">
+		<input type="checkbox" bind:checked={form.multi_unit} />
+		开启多单位
+	</label>
+	{#if form.multi_unit}
+		<div class="conv-group">
+			<span class="conv-title">{isWeight ? '单位转换链（首级填毛重/皮重，净重自动算）' : '单位转换链（每级填数量倍数）'}</span>
+			{#each form.convRows as row, i (i)}
+				<div class="conv-row">
+					<div class="conv-line1">
+						<span class="conv-from" title="源单位">{i === 0 ? (form.unit || '基本单位') : (form.convRows[i - 1].to_unit || '上一级目标')}</span>
+						<span class="conv-arrow">→</span>
+						<span class="conv-to">
+							{#if unitsOk}
+								<Combobox items={convItems(form, i)} bind:value={row.to_unit} placeholder="目标单位" />
+							{:else}
+								<input bind:value={row.to_unit} placeholder="目标单位" />
+							{/if}
+						</span>
+						<button type="button" class="conv-del" onclick={() => form.convRows.splice(i, 1)}>删</button>
+					</div>
+					<div class="conv-line2">
+						{#if isWeight && i === 0}
+							<span class="conv-field">毛重<input bind:value={row.gross} placeholder="0" /></span>
+							<span class="conv-field">皮重<input bind:value={row.tare} placeholder="0" /></span>
+							<span class="conv-net">净重 {convNet(row) || '-'}</span>
+						{:else}
+							<span class="conv-field">1 个目标单位 =<input bind:value={row.qty} placeholder="0" />个源单位</span>
+						{/if}
+					</div>
+				</div>
+			{/each}
+			<button type="button" class="conv-add" onclick={() => form.convRows.push({ to_unit: '', qty: '', gross: '', tare: '' })}>+ 添加转换级</button>
+		</div>
 	{/if}
 {/snippet}
 
@@ -420,6 +538,7 @@
 							<input bind:value={editForm.unit} />
 						{/if}
 					</label>
+					{@render convEditor(editForm, editProd?.product_type === 'weight')}
 					<label>规格<input bind:value={editForm.spec} /></label>
 					<label>品牌<input bind:value={editForm.brand} placeholder="可留空" /></label>
 					<label>主条码<input bind:value={editForm.barcode} placeholder="可留空" /></label>
@@ -464,6 +583,7 @@
 						<input bind:value={addForm.unit} placeholder={addType === 'weight' ? '如 kg（需为计重单位）' : '如 个（需为计数单位）'} />
 					{/if}
 				</label>
+				{@render convEditor(addForm, addType === 'weight')}
 				<label>规格<input bind:value={addForm.spec} /></label>
 				<label>品牌<input bind:value={addForm.brand} placeholder="可留空" /></label>
 				<label>主条码<input bind:value={addForm.barcode} placeholder="可留空" /></label>
@@ -555,6 +675,24 @@
 	.bc-row button { padding: 0.4rem 0.7rem; border: 1px solid #ccc; border-radius: 4px; background: #fff; color: #c0392b; cursor: pointer; }
 	.bc-add { align-self: flex-start; padding: 0.2rem 0.6rem; font-size: 0.8rem; color: #1677ff; border-color: #91caff; background: #fff; }
 	.bc-more { color: #999; font-size: 0.78rem; margin-left: 0.25rem; }
+	.dim { color: #bbb; }
+	/* 多单位开关与转换链编辑器（复用弹窗 label/input 基础样式） */
+	.mu-switch { flex-direction: row; align-items: center; gap: 0.4rem; cursor: pointer; color: #333; }
+	.mu-switch input { width: auto; margin: 0; }
+	.conv-group { display: flex; flex-direction: column; gap: 0.45rem; border: 1px dashed #d9d9d9; border-radius: 4px; background: #fafafa; padding: 0.5rem 0.6rem; margin-bottom: 0.6rem; }
+	.conv-title { font-size: 0.8rem; color: #666; }
+	.conv-row { display: flex; flex-direction: column; gap: 0.3rem; background: #fff; border: 1px solid #e5e6eb; border-radius: 4px; padding: 0.4rem 0.5rem; }
+	.conv-line1 { display: flex; align-items: center; gap: 0.35rem; }
+	.conv-from { min-width: 56px; max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.85rem; color: #333; background: #f5f5f5; border: 1px solid #e5e6eb; border-radius: 4px; padding: 0.3rem 0.4rem; }
+	.conv-arrow { color: #999; flex-shrink: 0; }
+	.conv-to { flex: 1; min-width: 0; }
+	.conv-del { padding: 0.25rem 0.5rem; font-size: 0.8rem; color: #c0392b; background: #fff; border-color: #d9d9d9; flex-shrink: 0; }
+	.conv-line2 { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+	.conv-field { display: inline-flex; align-items: center; gap: 0.3rem; font-size: 0.8rem; color: #666; }
+	.conv-field input { width: 64px; padding: 0.3rem 0.4rem; border: 1px solid #ccc; border-radius: 4px; }
+	.conv-field input:focus { outline: none; border-color: #1677ff; }
+	.conv-net { font-size: 0.8rem; color: #1677ff; }
+	.conv-add { align-self: flex-start; padding: 0.2rem 0.6rem; font-size: 0.8rem; color: #1677ff; border-color: #91caff; background: #fff; }
 	.toast { position: fixed; top: 24px; left: 50%; transform: translateX(-50%); background: rgb(0 0 0 / 0.75); color: #fff; padding: 0.5rem 1.2rem; border-radius: 4px; font-size: 0.9rem; z-index: 100; }
 	.modal .toast { position: absolute; top: 10px; }
 </style>
