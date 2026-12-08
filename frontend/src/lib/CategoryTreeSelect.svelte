@@ -1,8 +1,9 @@
 <script>
 	// 分类树选择器：下拉展示完整分类树（行级阶梯缩进 + 加减号，视觉与商品维护左侧分类树一致）。
 	// 一级/二级灰色不可选（点行仅展开/收起），三级可选——商品只能挂三级分类。
-	// 菜单顶部带搜索框（承接原 Combobox 的搜索能力）：按名称过滤（大小写不敏感），
-	// 命中项连同祖先路径与下级子树一起展示（强制展开），回车直接选中首个命中的三级分类。
+	// 搜索直接在触发框内进行（无独立搜索框）：点框/聚焦即展开并全选文本，输入即按名称过滤
+	// （大小写不敏感），命中项连同祖先路径与下级子树一起展示（强制展开），回车选中首个命中的
+	// 三级分类；失焦未选中时恢复显示已选分类名。
 	// 菜单 fixed 视口坐标（与 Combobox 同套路），脱离弹窗/滚动容器的 overflow 裁切，下方空间不足自动向上弹。
 	// props：
 	//   cats        平铺全量分类 [{id, name, level, parent_id}]
@@ -23,7 +24,7 @@
 	let menuWidth = $state(0);
 	let menuMaxH = $state(320);
 	let q = $state('');
-	let searchEl = $state(null);
+	let inputEl = $state(null);
 
 	const kidsSet = $derived(new Set(cats.map((c) => c.parent_id).filter(Boolean)));
 	const roots = $derived(cats.filter((c) => !c.parent_id));
@@ -72,6 +73,31 @@
 		open = true;
 	}
 
+	// 触发框聚焦：展开菜单并全选文本，直接键入即替换为过滤词
+	function onInputFocus() {
+		openMenu();
+		q = '';
+		inputEl?.select();
+	}
+
+	// 失焦未选中：关闭菜单并把框内文字恢复为已选分类名（placeholder 兜底）
+	function onInputBlur() {
+		closeMenu();
+		if (inputEl) inputEl.value = selectedName || '';
+	}
+
+	// 箭头按钮：菜单已开则收起；否则聚焦触发框展开（preventDefault 保持输入焦点）
+	function onArrowMousedown(e) {
+		e.preventDefault();
+	}
+	function onArrowClick() {
+		if (open) {
+			closeMenu();
+		} else {
+			inputEl?.focus();
+		}
+	}
+
 	function toggle(id) {
 		expanded = { ...expanded, [id]: !expanded[id] };
 	}
@@ -85,6 +111,12 @@
 		if (c.level !== 3) return;
 		value = c.id;
 		closeMenu();
+		// 行点击经 mousedown preventDefault 未触发失焦，此处手动恢复框内文字为已选分类名；
+		// 再主动失焦，避免"菜单已关但输入框仍聚焦"时再点输入框不触发 focus、菜单无法重新展开
+		if (inputEl) {
+			inputEl.value = cats.find((x) => x.id === value)?.name ?? '';
+			inputEl.blur();
+		}
 	}
 
 	// 搜索模式下回车：直接选中第一个命中的三级分类
@@ -114,11 +146,7 @@
 
 	$effect(() => {
 		if (!open) return;
-		const t = setTimeout(() => {
-			place();
-			// 打开即聚焦搜索框，直接可输入过滤（preventScroll 避免弹窗内容被滚动）
-			searchEl?.focus({ preventScroll: true });
-		}, 0);
+		const t = setTimeout(place, 0);
 		// 点击外部关闭：document 级判定，菜单/触发按钮（DOM 上都在 wrapEl 内）一律不关，
 		// 不依赖全屏遮罩的命中测试——× 清空等菜单内小目标点击绝不会被误判为"外部点击"
 		const onDocDown = (e) => {
@@ -138,59 +166,51 @@
 </script>
 
 <div class="cts" bind:this={wrapEl}>
-	<button
-		type="button"
-		class="cts-btn"
-		class:empty={!selectedName}
-		onclick={() => (open ? closeMenu() : openMenu())}
-	>
-		<span class="cts-text">{selectedName || placeholder}</span>
-		<svg
-			class="cts-arrow"
-			class:open
-			width="14"
-			height="14"
-			viewBox="0 0 24 24"
-			fill="none"
-			stroke="currentColor"
-			stroke-width="2"
-			stroke-linecap="round"
-			stroke-linejoin="round"
-			aria-hidden="true"
-		>
-			<polyline points="6 9 12 15 18 9" />
-		</svg>
-	</button>
+	<div class="cts-box" class:open>
+		<input
+			type="text"
+			class="cts-input"
+			class:empty={!selectedName}
+			bind:this={inputEl}
+			value={selectedName || ''}
+			placeholder={placeholder}
+			autocomplete="off"
+			role="combobox"
+			aria-expanded={open}
+			onfocus={onInputFocus}
+			onblur={onInputBlur}
+			oninput={(e) => (q = e.currentTarget.value)}
+			onkeydown={(e) => {
+				if (e.key === 'Enter') {
+					e.preventDefault();
+					pickFirst();
+				}
+			}}
+		/>
+		<button type="button" class="cts-arrow-btn" onmousedown={onArrowMousedown} onclick={onArrowClick} tabindex="-1" aria-label="展开分类">
+			<svg
+				class="cts-arrow"
+				class:open
+				width="14"
+				height="14"
+				viewBox="0 0 24 24"
+				fill="none"
+				stroke="currentColor"
+				stroke-width="2"
+				stroke-linecap="round"
+				stroke-linejoin="round"
+				aria-hidden="true"
+			>
+				<polyline points="6 9 12 15 18 9" />
+			</svg>
+		</button>
+	</div>
 	{#if open}
 		<div
 			class="cts-menu"
 			class:search={searchMode}
 			style="top:{menuTop}px;left:{menuLeft}px;width:{menuWidth}px;max-height:{menuMaxH}px"
 		>
-			<div class="cts-search">
-				<input
-					bind:value={q}
-					bind:this={searchEl}
-					placeholder="搜索分类名称"
-					autocomplete="off"
-					onkeydown={(e) => {
-						if (e.key === 'Enter') {
-							e.preventDefault();
-							pickFirst();
-						}
-					}}
-				/>
-				{#if q}
-					<button
-						type="button"
-						class="cts-clear"
-						onmousedown={(e) => e.preventDefault()}
-						onclick={() => (q = '')}
-						aria-label="清空搜索"
-						>×</button
-					>
-				{/if}
-			</div>
 			{#if searchMode && shownSet.size === 0}
 				<span class="cts-none">无匹配分类</span>
 			{:else}
@@ -238,24 +258,37 @@
 
 <style>
 	.cts { position: relative; }
-	.cts-btn {
-		width: 100%;
+	/* 触发框：input + 箭头按钮拼成整框；外观与弹窗内 input/Combobox 保持一致 */
+	.cts-box {
 		display: flex;
 		align-items: center;
-		justify-content: space-between;
-		gap: 0.4rem;
-		padding: 0.45rem 0.5rem;
 		border: 1px solid #ccc;
 		border-radius: 4px;
 		background: #fff;
+		cursor: text;
+	}
+	.cts-box:hover { border-color: #1677ff; }
+	.cts-box.open { border-color: #1677ff; }
+	.cts-input {
+		flex: 1;
+		min-width: 0;
+		border: none;
+		outline: none;
+		background: none;
+		padding: 0.45rem 0 0.45rem 0.5rem;
 		/* 不设 font-size/family：与弹窗内 input/Combobox（同为 UA 默认控件字体）保持一致 */
 		color: #333;
-		cursor: pointer;
-		text-align: left;
+		cursor: text;
 	}
-	.cts-btn:hover { border-color: #1677ff; }
-	.cts-btn.empty .cts-text { color: #999; }
-	.cts-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.cts-input.empty::placeholder { color: #999; }
+	.cts-arrow-btn {
+		border: none;
+		background: none;
+		padding: 0 0.4rem 0 0.2rem;
+		display: flex;
+		align-items: center;
+		cursor: pointer;
+	}
 	/* 下拉箭头：展开时旋转 180° 变蓝（与 Combobox 一致） */
 	.cts-arrow { flex-shrink: 0; color: #999; transition: transform 0.15s ease, color 0.15s ease; }
 	.cts-arrow.open { transform: rotate(180deg); color: #1677ff; }
@@ -269,21 +302,6 @@
 		z-index: 60;
 		padding: 0.3rem 0;
 	}
-	/* 菜单顶部搜索框（sticky 吸顶）：承接原 Combobox 的搜索能力 */
-	.cts-search {
-		position: sticky;
-		top: 0;
-		z-index: 1;
-		display: flex;
-		align-items: center;
-		gap: 0.3rem;
-		padding: 0.1rem 0.5rem 0.4rem;
-		background: #fff;
-	}
-	.cts-search input { flex: 1; min-width: 0; padding: 0.35rem 0.5rem; border: 1px solid #ccc; border-radius: 4px; font-size: 0.85rem; }
-	.cts-search input:focus { outline: none; border-color: #1677ff; }
-	.cts-clear { border: none; background: none; color: #999; font-size: 1.05rem; line-height: 1; cursor: pointer; padding: 0 2px; }
-	.cts-clear:hover { color: #1677ff; }
 	/* 树行与商品维护左侧分类树一致：行级阶梯缩进、加减号紧贴分类名 */
 	.tnode { display: flex; align-items: center; }
 	.tnode.lv1 { margin-left: 0; }
