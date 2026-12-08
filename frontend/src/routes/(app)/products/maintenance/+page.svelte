@@ -372,10 +372,6 @@
 {/snippet}
 
 {#snippet convEditor(form, isWeight)}
-	<label class="mu-switch">
-		<input type="checkbox" bind:checked={form.multi_unit} />
-		开启多单位
-	</label>
 	{#if form.multi_unit}
 		<div class="conv-panel">
 			<div class="conv-head">
@@ -386,11 +382,11 @@
 				<thead>
 					<tr>
 						<th>基本单位</th>
+						<th title="1 个目标单位 = N 个基本单位（左侧单位）">数量</th>
 						<th>目标单位</th>
 						<th>毛重</th>
 						<th>皮重</th>
 						<th>净重</th>
-						<th title="1 个目标单位 = N 个左侧单位">数量</th>
 						<th>操作</th>
 					</tr>
 				</thead>
@@ -398,6 +394,11 @@
 					{#each form.convRows as row, i (i)}
 						<tr>
 							<td>{i === 0 ? (form.unit || '—') : (form.convRows[i - 1].to_unit || '—')}</td>
+							{#if isWeight && i === 0}
+								<td class="conv-na">-</td>
+							{:else}
+								<td><input bind:value={row.qty} placeholder="0" /></td>
+							{/if}
 							<td class="conv-td-to">
 								{#if unitsOk}
 									<Combobox items={convItems(form, i)} bind:value={row.to_unit} placeholder="目标单位" />
@@ -409,12 +410,10 @@
 								<td><input bind:value={row.gross} placeholder="0" /></td>
 								<td><input bind:value={row.tare} placeholder="0" title="可留空，缺省按 0 计算" /></td>
 								<td class="conv-net">{convNet(row) || '-'}</td>
-								<td class="conv-na">-</td>
 							{:else}
 								<td class="conv-na">-</td>
 								<td class="conv-na">-</td>
 								<td class="conv-na">-</td>
-								<td><input bind:value={row.qty} placeholder="0" /></td>
 							{/if}
 							<td><button type="button" class="conv-del" onclick={() => form.convRows.splice(i, 1)}>删除</button></td>
 						</tr>
@@ -552,13 +551,21 @@
 						<label>所属分类 *
 							<CategoryTreeSelect cats={tree} bind:value={editForm.category_id} placeholder="选择分类（仅三级可选）" />
 						</label>
-						<label>基本单位 *
+						<!-- 基本单位与多单位开关同格：开关与「基本单位 *」标签同行右对齐，输入框占满下方 -->
+						<div class="grid-cell">
+							<div class="unit-head">
+								<span class="unit-label">基本单位 *</span>
+								<label class="mu-switch">
+									<input type="checkbox" bind:checked={editForm.multi_unit} />
+									开启多单位
+								</label>
+							</div>
 							{#if unitsOk}
 								<Combobox items={editUnitItems} bind:value={editForm.unit} placeholder="搜索并选择单位" />
 							{:else}
 								<input bind:value={editForm.unit} />
 							{/if}
-						</label>
+						</div>
 						<label>规格<input bind:value={editForm.spec} /></label>
 						<label>品牌<input bind:value={editForm.brand} placeholder="可留空" /></label>
 						<label>主条码<input bind:value={editForm.barcode} placeholder="可留空" /></label>
@@ -599,13 +606,21 @@
 					<label>所属分类 *
 						<CategoryTreeSelect cats={tree} bind:value={addForm.category_id} placeholder="选择分类（仅三级可选）" />
 					</label>
-					<label>基本单位 *
+					<!-- 基本单位与多单位开关同格：开关与「基本单位 *」标签同行右对齐，输入框占满下方 -->
+					<div class="grid-cell">
+						<div class="unit-head">
+							<span class="unit-label">基本单位 *</span>
+							<label class="mu-switch">
+								<input type="checkbox" bind:checked={addForm.multi_unit} />
+								开启多单位
+							</label>
+						</div>
 						{#if unitsOk}
 							<Combobox items={unitItems} bind:value={addForm.unit} placeholder="搜索并选择单位" />
 						{:else}
 							<input bind:value={addForm.unit} placeholder={addType === 'weight' ? '如 kg（需为计重单位）' : '如 个（需为计数单位）'} />
 						{/if}
-					</label>
+					</div>
 					<label>规格<input bind:value={addForm.spec} /></label>
 					<label>品牌<input bind:value={addForm.brand} placeholder="可留空" /></label>
 					<label>主条码<input bind:value={addForm.barcode} placeholder="可留空" /></label>
@@ -698,6 +713,13 @@
 	.ptype-label { font-size: 0.85rem; color: #666; }
 	/* 上半区字段：两列网格横排（名称|分类、基本单位|规格、品牌|主条码） */
 	.form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 1rem; }
+	/* 基本单位格：标签行（左标签 + 右对齐多单位开关），输入框占满下方 */
+	.grid-cell { display: flex; flex-direction: column; }
+	.unit-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.25rem; }
+	.unit-label { font-size: 0.85rem; color: #666; }
+	/* 开关在标签行内不需要额外下边距；输入框与其余字段输入框同间距 */
+	.unit-head .mu-switch { margin-bottom: 0; }
+	.grid-cell > :global(.cb), .grid-cell > input { margin-bottom: 0.6rem; }
 	.bc-group { display: flex; flex-direction: column; }
 	.bc-title { display: block; font-size: 0.85rem; color: #666; margin-bottom: 0.6rem; }
 	.bc-row { display: flex; gap: 0.5rem; align-items: center; margin-bottom: 0.6rem; }
