@@ -235,8 +235,8 @@ async fn list(
     State(state): State<AppState>,
     Query(f): Query<crate::routes::PageQuery>,
 ) -> AppResult<Json<Value>> {
-    require_perm(&auth, &state.db, "menu:permission").await?;
-    let paging = f.resolve();
+    require_perm(&auth, &state.db, "menu:permission:users").await?;
+    let paging = f.resolve()?;
     let rows: Vec<(i64, String, String, String, String, String, Option<String>, Option<String>)> =
         if let Some((page, page_size)) = paging {
             sqlx::query_as(&format!("{USER_SELECT} ORDER BY id LIMIT ? OFFSET ?"))
@@ -372,21 +372,40 @@ async fn update(
             return Err(AppError::BadRequest("密码至少 6 位".into()));
         }
     }
-    // 防止把自己改成无管理员角色导致无人能管理
+    // 角色分配变更：校验角色存在性（避免 FK 错误变 500），并防止移除最后一个管理员
     if let Some(role_ids) = payload.role_ids.as_ref() {
-        if id == auth.id {
-            let mut codes: Vec<String> = Vec::new();
-            for rid in role_ids {
-                if let Some(r) = sqlx::query_as::<_, (String,)>("SELECT code FROM roles WHERE id = ?")
-                    .bind(rid)
-                    .fetch_optional(&state.db)
-                    .await?
-                {
-                    codes.push(r.0);
-                }
+        let mut new_codes: Vec<String> = Vec::new();
+        for rid in role_ids {
+            let row: Option<(String,)> = sqlx::query_as("SELECT code FROM roles WHERE id = ?")
+                .bind(rid)
+                .fetch_optional(&state.db)
+                .await?;
+            match row {
+                Some(r) => new_codes.push(r.0),
+                None => return Err(AppError::BadRequest(format!("角色 {rid} 不存在"))),
             }
-            if !codes.iter().any(|c| c == "admin") {
+        }
+        let had_admin: Option<(i64,)> = sqlx::query_as(
+            "SELECT ur.id FROM user_roles ur JOIN roles r ON r.id = ur.role_id
+             WHERE ur.user_id = ? AND r.code = 'admin'",
+        )
+        .bind(id)
+        .fetch_optional(&state.db)
+        .await?;
+        if had_admin.is_some() && !new_codes.iter().any(|c| c == "admin") {
+            if id == auth.id {
                 return Err(AppError::BadRequest("不能取消自己的管理员角色".into()));
+            }
+            // 全局防零管理员：系统里必须至少保留一名绑定了 admin 角色的用户
+            let others: Option<(i64,)> = sqlx::query_as(
+                "SELECT ur.user_id FROM user_roles ur JOIN roles r ON r.id = ur.role_id
+                 WHERE r.code = 'admin' AND ur.user_id <> ?",
+            )
+            .bind(id)
+            .fetch_optional(&state.db)
+            .await?;
+            if others.is_none() {
+                return Err(AppError::BadRequest("系统必须至少保留一名管理员".into()));
             }
         }
     }

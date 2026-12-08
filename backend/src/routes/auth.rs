@@ -14,16 +14,24 @@ use crate::AppState;
 // ---------- 登录限速（内存版）：窗口内失败过多则暂时拒绝 ----------
 const LOGIN_MAX_FAILS: u32 = 10;
 const LOGIN_FAIL_WINDOW: Duration = Duration::from_secs(15 * 60);
+/// 限速表容量上限：防止海量不重复用户名撑大内存（超限即整体清空重新计数）
+const LOGIN_FAILS_MAX_ENTRIES: usize = 10_000;
 
 fn login_fails() -> &'static Mutex<HashMap<String, (u32, Instant)>> {
     static FAILS: OnceLock<Mutex<HashMap<String, (u32, Instant)>>> = OnceLock::new();
     FAILS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// 限速 key 归一化：MySQL utf8mb4_unicode_ci 大小写不敏感且忽略尾随空格，
+/// "Admin"/"admin " 与 "admin" 是同一用户——key 必须同样归一，否则限速可被绕过
+fn norm_login_key(username: &str) -> String {
+    username.trim().to_lowercase()
+}
+
 /// 是否已被限速（窗口内失败次数达到上限）
 fn login_blocked(username: &str) -> bool {
     let Ok(m) = login_fails().lock() else { return false };
-    m.get(username)
+    m.get(&norm_login_key(username))
         .is_some_and(|(n, t)| *n >= LOGIN_MAX_FAILS && t.elapsed() < LOGIN_FAIL_WINDOW)
 }
 
@@ -31,14 +39,18 @@ fn login_blocked(username: &str) -> bool {
 fn login_record_fail(username: &str) {
     let Ok(mut m) = login_fails().lock() else { return };
     m.retain(|_, (_, t)| t.elapsed() < LOGIN_FAIL_WINDOW);
-    let e = m.entry(username.to_string()).or_insert((0, Instant::now()));
+    // 容量兜底：超限说明正被海量伪造用户名攻击，清空重新计数（宁可放宽也不无限增长）
+    if m.len() >= LOGIN_FAILS_MAX_ENTRIES {
+        m.clear();
+    }
+    let e = m.entry(norm_login_key(username)).or_insert((0, Instant::now()));
     e.0 += 1;
 }
 
 /// 登录成功后清除失败计数
 fn login_clear(username: &str) {
     if let Ok(mut m) = login_fails().lock() {
-        m.remove(username);
+        m.remove(&norm_login_key(username));
     }
 }
 
@@ -71,67 +83,88 @@ async fn register(
     State(state): State<AppState>,
     Json(payload): Json<RegisterPayload>,
 ) -> AppResult<Json<LoginResponse>> {
-    let (count,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM users")
-        .fetch_one(&state.db)
+    // 初始化判定必须原子：GET_LOCK 串行化并发注册，避免两个不同用户名同时读到
+    // COUNT=0 双双插入成功，创建出多个初始管理员（COUNT 检查本身无唯一键可兜底）
+    let mut conn = state.db.acquire().await?;
+    let locked: (Option<i8>,) = sqlx::query_as("SELECT GET_LOCK('erp_bootstrap_register', 5)")
+        .fetch_one(&mut *conn)
         .await?;
-    if count > 0 {
-        return Err(AppError::Forbidden("系统已存在用户，无法重复初始化".into()));
+    if locked.0 != Some(1) {
+        return Err(AppError::Internal("系统繁忙，请稍后重试".into()));
     }
 
-    let username = payload.username.trim().to_string();
-    if username.is_empty() {
-        return Err(AppError::BadRequest("用户名不能为空".into()));
-    }
-    if payload.password.len() < 6 {
-        return Err(AppError::BadRequest("密码至少 6 位".into()));
-    }
-
-    let hash = hash_password(&payload.password)?;
-    // 事务写入用户与角色绑定；并发下 username 唯一键冲突(1062)兜底为拒绝，避免创建出两个初始管理员
-    let id = {
-        let mut tx = state.db.begin().await?;
-        let res = sqlx::query(
-            "INSERT INTO users (username, password_hash, display_name, role) VALUES (?, ?, ?, 'admin')",
-        )
-        .bind(&username)
-        .bind(hash)
-        .bind(payload.display_name.as_deref().unwrap_or(""))
-        .execute(&mut *tx)
-        .await;
-        let id = match res {
-            Ok(r) => r.last_insert_id() as i64,
-            Err(e) if crate::routes::is_duplicate_key(&e) => {
-                return Err(AppError::Forbidden("系统已存在用户，无法重复初始化".into()))
-            }
-            Err(e) => return Err(e.into()),
-        };
-        // 首个用户绑定 admin 角色
-        if let Some(rid) = sqlx::query_as::<_, (i64,)>("SELECT id FROM roles WHERE code = 'admin'")
-            .fetch_optional(&mut *tx)
-            .await?
-        {
-            sqlx::query("INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)")
-                .bind(id)
-                .bind(rid.0)
-                .execute(&mut *tx)
-                .await?;
+    let result = async {
+        let (count,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM users")
+            .fetch_one(&mut *conn)
+            .await?;
+        if count > 0 {
+            return Err(AppError::Forbidden("系统已存在用户，无法重复初始化".into()));
         }
-        tx.commit().await?;
-        id
-    };
-    let token = issue_token(id, &username, "admin", 0)?;
-    Ok(Json(LoginResponse {
-        token,
-        user: UserInfo {
-            id,
-            username,
-            display_name: payload.display_name.unwrap_or_default(),
-            role: "admin".to_string(),
-            roles: vec!["admin".to_string()],
-            permissions: vec![],
-            is_admin: true,
-        },
-    }))
+
+        let username = payload.username.trim().to_string();
+        if username.is_empty() {
+            return Err(AppError::BadRequest("用户名不能为空".into()));
+        }
+        if payload.password.len() < 6 {
+            return Err(AppError::BadRequest("密码至少 6 位".into()));
+        }
+
+        let hash = hash_password(&payload.password)?;
+        // 事务写入用户与角色绑定；锁内并发已串行化，1062 仅作最后兜底
+        let id = {
+            let mut tx = state.db.begin().await?;
+            let res = sqlx::query(
+                "INSERT INTO users (username, password_hash, display_name, role) VALUES (?, ?, ?, 'admin')",
+            )
+            .bind(&username)
+            .bind(hash)
+            .bind(payload.display_name.as_deref().unwrap_or(""))
+            .execute(&mut *tx)
+            .await;
+            let id = match res {
+                Ok(r) => r.last_insert_id() as i64,
+                Err(e) if crate::routes::is_duplicate_key(&e) => {
+                    return Err(AppError::Forbidden("系统已存在用户，无法重复初始化".into()))
+                }
+                Err(e) => return Err(e.into()),
+            };
+            // 首个用户绑定 admin 角色
+            if let Some(rid) = sqlx::query_as::<_, (i64,)>("SELECT id FROM roles WHERE code = 'admin'")
+                .fetch_optional(&mut *tx)
+                .await?
+            {
+                sqlx::query("INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)")
+                    .bind(id)
+                    .bind(rid.0)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+            tx.commit().await?;
+            id
+        };
+        let token = issue_token(id, &username, "admin", 0)?;
+        Ok(Json(LoginResponse {
+            token,
+            user: UserInfo {
+                id,
+                username,
+                display_name: payload.display_name.unwrap_or_default(),
+                role: "admin".to_string(),
+                roles: vec!["admin".to_string()],
+                permissions: vec![],
+                is_admin: true,
+            },
+        }))
+    }
+    .await;
+
+    // 释放初始化锁（释放失败不影响已完成的注册结果）
+    let _: Result<(Option<i8>,), _> =
+        sqlx::query_as("SELECT RELEASE_LOCK('erp_bootstrap_register')")
+            .fetch_one(&mut *conn)
+            .await;
+    drop(conn);
+    result
 }
 
 #[derive(Debug, Deserialize)]

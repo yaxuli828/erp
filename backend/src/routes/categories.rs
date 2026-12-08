@@ -49,7 +49,7 @@ async fn list(
     Query(f): Query<crate::routes::PageQuery>,
 ) -> AppResult<Json<Value>> {
     require_perm(&auth, &state.db, "menu:categories").await?;
-    if let Some((page, page_size)) = f.resolve() {
+    if let Some((page, page_size)) = f.resolve()? {
         let (total,): (i64,) =
             sqlx::query_as(&format!("SELECT COUNT(*) FROM ({SELECT_ALL}) AS t"))
                 .fetch_one(&state.db)
@@ -116,7 +116,7 @@ async fn create(
         None => 1,
     };
     check_sibling_dup(&state, &name, p.parent_id, None).await?;
-    let id = sqlx::query(
+    let res = sqlx::query(
         "INSERT INTO categories (name, level, parent_id, created_by, updated_by) VALUES (?, ?, ?, ?, ?)",
     )
     .bind(&name)
@@ -125,8 +125,15 @@ async fn create(
     .bind(&auth.username)
     .bind(&auth.username)
     .execute(&state.db)
-    .await?
-    .last_insert_id() as i64;
+    .await;
+    // 同级同名唯一键兜底：并发下先查后插竞态时映射为 400
+    let id = match res {
+        Ok(r) => r.last_insert_id() as i64,
+        Err(e) if crate::routes::is_duplicate_key(&e) => {
+            return Err(AppError::BadRequest("同级下已存在同名分类".into()));
+        }
+        Err(e) => return Err(e.into()),
+    };
     get_one(&state, id).await
 }
 
@@ -142,20 +149,26 @@ async fn update(
     if name.is_empty() {
         return Err(AppError::BadRequest("分类名称不能为空".into()));
     }
-    let cur: Option<(i64,)> = sqlx::query_as("SELECT id FROM categories WHERE id = ?")
+    // update 不改 parent_id，查重须以库中真实 parent_id 为准（忽略请求体传入值）
+    let cur: Option<(Option<i64>,)> = sqlx::query_as("SELECT parent_id FROM categories WHERE id = ?")
         .bind(id)
         .fetch_optional(&state.db)
         .await?;
-    if cur.is_none() {
-        return Err(AppError::NotFound("分类不存在".into()));
-    }
-    check_sibling_dup(&state, &name, p.parent_id, Some(id)).await?;
-    sqlx::query("UPDATE categories SET name = ?, updated_by = ? WHERE id = ?")
+    let (parent_id,) = cur.ok_or_else(|| AppError::NotFound("分类不存在".into()))?;
+    check_sibling_dup(&state, &name, parent_id, Some(id)).await?;
+    let res = sqlx::query("UPDATE categories SET name = ?, updated_by = ? WHERE id = ?")
         .bind(&name)
         .bind(&auth.username)
         .bind(id)
         .execute(&state.db)
-        .await?;
+        .await;
+    // 同级同名唯一键兜底：并发下先查后改竞态时映射为 400
+    if let Err(e) = res {
+        if crate::routes::is_duplicate_key(&e) {
+            return Err(AppError::BadRequest("同级下已存在同名分类".into()));
+        }
+        return Err(e.into());
+    }
     get_one(&state, id).await
 }
 
@@ -294,9 +307,17 @@ async fn import(
             .bind(&auth.username)
             .bind(&auth.username)
             .execute(&mut *tx)
-            .await?;
+            .await;
+        // 同级同名唯一键兜底：并发下竞态冲突按行记录失败，不影响其余行
+        if let Err(e) = ins {
+            if crate::routes::is_duplicate_key(&e) {
+                result.failed.push(CatFailedRow { row: i + 1, cols, reason: "同级下已存在同名分类".into() });
+                continue;
+            }
+            return Err(e.into());
+        }
         // 新分类加入名称索引，供后续行作为上级引用
-        let new_id = ins.last_insert_id() as i64;
+        let new_id = ins.unwrap().last_insert_id() as i64;
         by_name.entry(name.clone()).or_default().push((new_id, level, parent_id));
         result.created += 1;
     }

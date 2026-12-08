@@ -74,21 +74,26 @@
 		try {
 			cats = await api('/api/categories');
 		} catch (e) {
-			if (e.status === 401) await goto('/login');
-			else if (e.status === 403) await goto('/');
+			// 401 由 api.js 统一跳转登录页；403 回首页
+			if (e.status === 403) await goto('/');
 			else error = e.message;
 		}
 	}
 
+	// 请求序号：快速切换分类/搜索时丢弃过期响应，避免乱序覆盖
+	let prodReqSeq = 0;
 	async function loadProducts() {
+		const seq = ++prodReqSeq;
 		try {
 			const params = new URLSearchParams();
 			if (selectedId) params.set('category_id', String(selectedId));
 			if (applied.trim()) params.set('q', applied.trim());
-			products = await api(`/api/products?${params.toString()}`);
+			const data = await api(`/api/products?${params.toString()}`);
+			if (seq !== prodReqSeq) return;
+			products = data;
 		} catch (e) {
-			if (e.status === 401) await goto('/login');
-			else if (e.status === 403) await goto('/');
+			if (seq !== prodReqSeq) return;
+			if (e.status === 403) await goto('/');
 			else error = e.message;
 		}
 	}

@@ -2,11 +2,26 @@
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { api, clearToken, getToken } from '$lib/api';
+	import { clearToken, getToken } from '$lib/api';
 	import { session } from '$lib/session.svelte.js';
 
-	let user = $state(null);
 	let ready = $state(false);
+
+	// 路由 → 所需菜单权限（与导航门控编码一致）
+	const ROUTE_PERMS = [
+		['/', 'menu:dashboard'],
+		['/products/maintenance', 'menu:maintenance'],
+		['/products/units', 'menu:units'],
+		['/products/categories', 'menu:categories'],
+		['/users', 'menu:permission:users'],
+		['/roles', 'menu:permission:roles']
+	];
+
+	async function refreshMe() {
+		const me = await session.refreshMe();
+		ready = true;
+		return me;
+	}
 
 	onMount(async () => {
 		if (!getToken()) {
@@ -14,12 +29,19 @@
 			return;
 		}
 		try {
-			user = await api('/api/auth/me');
-			session.setMe(user);
-			ready = true;
+			await refreshMe();
 		} catch {
 			await goto('/login');
 		}
+	});
+
+	// 路由级权限守卫：ready 后按当前路径校验菜单权限，无权限回到首页
+	// （路由变化或会话刷新导致权限变化时都会重新求值）
+	$effect(() => {
+		const path = page.url.pathname;
+		if (!ready || !session.user) return;
+		const need = ROUTE_PERMS.find(([p]) => path === p);
+		if (need && !session.can(need[1])) goto('/');
 	});
 
 	function logout() {
@@ -65,7 +87,7 @@
 			</div>
 		{/if}
 		<span class="spacer"></span>
-		<span class="who">{user.display_name || user.username}（{user.role === 'admin' ? '管理员' : '操作员'}）</span>
+		<span class="who">{session.user.display_name || session.user.username}（{session.user.role === 'admin' ? '管理员' : '操作员'}）</span>
 		<button onclick={logout}>退出</button>
 	</nav>
 	<main>

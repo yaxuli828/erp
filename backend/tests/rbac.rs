@@ -106,7 +106,7 @@ async fn rbac_tristate_and_gating() {
 
     // ---- 无权限菜单的用户访问角色接口 403 ----
     let (st, _) = call(&app, "GET", "/api/roles", Some(&u1_token), Value::Null).await;
-    assert_eq!(st, StatusCode::FORBIDDEN, "无 menu:permission 应 403");
+    assert_eq!(st, StatusCode::FORBIDDEN, "无 menu:permission:roles 应 403");
 
     // ---- 配置三态：a=deny，b=allow ----
     let (st, _) = call(&app, "PUT", &format!("/api/roles/{}/permissions", role_a.0),

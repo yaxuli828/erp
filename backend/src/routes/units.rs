@@ -91,7 +91,7 @@ async fn list(
          FROM units {where_sql}"
     );
     // 分页：传 page_size 时返回 {items,total,page,page_size}
-    if let Some((page, page_size)) = f.page.resolve() {
+    if let Some((page, page_size)) = f.page.resolve()? {
         let count_sql = format!("SELECT COUNT(*) FROM ({base_sql}) AS t");
         let mut cq = sqlx::query_as::<_, (i64,)>(&count_sql);
         for b in &binds {

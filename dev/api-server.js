@@ -54,28 +54,40 @@ const LOGIN_MAX_FAILS = 10;
 const LOGIN_FAIL_WINDOW_MS = 15 * 60 * 1000;
 const loginFails = new Map(); // username -> { n, first }
 
+// 限速表容量上限：防止海量不重复用户名撑大内存（与 Rust 后端一致）
+const LOGIN_FAILS_MAX_ENTRIES = 10000;
+
+// 限速 key 归一化：MySQL utf8mb4_unicode_ci 大小写不敏感且忽略尾随空格，
+// "Admin"/"admin " 与 "admin" 是同一用户——key 必须同样归一，否则限速可被绕过
+function normLoginKey(username) {
+	return String(username ?? '').trim().toLowerCase();
+}
+
 function loginBlocked(username) {
-	const e = loginFails.get(username);
+	const e = loginFails.get(normLoginKey(username));
 	if (!e) return false;
 	if (Date.now() - e.first > LOGIN_FAIL_WINDOW_MS) {
-		loginFails.delete(username);
+		loginFails.delete(normLoginKey(username));
 		return false;
 	}
 	return e.n >= LOGIN_MAX_FAILS;
 }
 
 function loginRecordFail(username) {
+	const key = normLoginKey(username);
 	const now = Date.now();
-	const e = loginFails.get(username);
+	const e = loginFails.get(key);
 	if (!e || now - e.first > LOGIN_FAIL_WINDOW_MS) {
-		loginFails.set(username, { n: 1, first: now });
+		// 容量兜底：超限说明正被海量伪造用户名攻击，清空重新计数
+		if (loginFails.size >= LOGIN_FAILS_MAX_ENTRIES) loginFails.clear();
+		loginFails.set(key, { n: 1, first: now });
 	} else {
 		e.n += 1;
 	}
 }
 
 function loginClear(username) {
-	loginFails.delete(username);
+	loginFails.delete(normLoginKey(username));
 }
 
 // ---------- HTTP 工具 ----------
@@ -116,10 +128,19 @@ const MAX_PAGE_SIZE = 500;
 
 // 传 page_size 时返回分页；未传时返回 null（保持全量数组旧行为）
 function parsePaging(url) {
-	const ps = Number(url.searchParams.get('page_size') || 0);
-	if (!(ps > 0)) return null;
-	const page = Math.max(1, Number(url.searchParams.get('page') || 1));
-	return { page, page_size: Math.min(ps, MAX_PAGE_SIZE) };
+	// 与 Rust 后端一致：不传 page_size 返回全量（兼容旧行为）；
+	// 传了但非法 → 400，不再静默退化为全表查询
+	const raw = url.searchParams.get('page_size');
+	if (raw === null) return null;
+	const ps = Number(raw);
+	if (!Number.isInteger(ps) || ps <= 0) throw new ApiError(400, 'page_size 必须为正整数');
+	const pageRaw = Number(url.searchParams.get('page') || 1);
+	let page = Math.max(1, Number.isFinite(pageRaw) ? Math.floor(pageRaw) : 1);
+	const page_size = Math.min(ps, MAX_PAGE_SIZE);
+	// 防溢出：(page-1)*page_size 不超过 JS 安全整数
+	const maxPage = Math.floor(Number.MAX_SAFE_INTEGER / page_size);
+	if (page > maxPage) page = maxPage;
+	return { page, page_size };
 }
 
 // ---------- 权限 ----------
@@ -204,20 +225,35 @@ async function handle(req, res, url, body) {
 		return send(res, 200, { needs_init: n === 0 });
 	}
 	if (p === '/api/auth/register' && m === 'POST') {
-		const [[{ n }]] = await pool.query('SELECT COUNT(*) AS n FROM users');
-		if (n > 0) throw new ApiError(403, '初始化已完成，请直接登录');
-		const { username, password, display_name } = body;
-		if (!username || !password) throw new ApiError(400, '用户名和密码必填');
-		const hash = bcrypt.hashSync(password, 10);
-		const [r] = await pool.query(
-			"INSERT INTO users (username, password_hash, display_name, role) VALUES (?, ?, ?, 'admin')",
-			[username, hash, display_name || '系统管理员']
-		);
-		const [roles] = await pool.query("SELECT id FROM roles WHERE code = 'admin'");
-		if (roles[0]) await pool.query('INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)', [r.insertId, roles[0].id]);
-		// 与 Rust 后端一致：返回 token + user 对象
-		const user = await loadUserInfo(r.insertId);
-		return send(res, 200, { token: issueToken(r.insertId, username, 'admin', 0), user, expires_in: 86400 });
+		// 与 Rust 后端一致：GET_LOCK 串行化并发注册，避免不同用户名同时读到 COUNT=0 创建多个初始管理员
+		const lockConn = await pool.getConnection();
+		try {
+			const [[{ v }]] = await lockConn.query("SELECT GET_LOCK('erp_bootstrap_register', 5) AS v");
+			if (v !== 1) throw new ApiError(500, '系统繁忙，请稍后重试');
+			const [[{ n }]] = await lockConn.query('SELECT COUNT(*) AS n FROM users');
+			if (n > 0) throw new ApiError(403, '初始化已完成，请直接登录');
+			const { username, password, display_name } = body;
+			if (!username || !password) throw new ApiError(400, '用户名和密码必填');
+			const hash = bcrypt.hashSync(password, 10);
+			let r;
+			try {
+				[r] = await lockConn.query(
+					"INSERT INTO users (username, password_hash, display_name, role) VALUES (?, ?, ?, 'admin')",
+					[username, hash, display_name || '系统管理员']
+				);
+			} catch (e) {
+				if (e.code === 'ER_DUP_ENTRY') throw new ApiError(403, '初始化已完成，请直接登录');
+				throw e;
+			}
+			const [roles] = await lockConn.query("SELECT id FROM roles WHERE code = 'admin'");
+			if (roles[0]) await lockConn.query('INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)', [r.insertId, roles[0].id]);
+			// 与 Rust 后端一致：返回 token + user 对象
+			const user = await loadUserInfo(r.insertId);
+			return send(res, 200, { token: issueToken(r.insertId, username, 'admin', 0), user, expires_in: 86400 });
+		} finally {
+			await lockConn.query("SELECT RELEASE_LOCK('erp_bootstrap_register')").catch(() => {});
+			lockConn.release();
+		}
 	}
 	if (p === '/api/auth/login' && m === 'POST') {
 		const uname = String(body.username ?? '');
@@ -399,7 +435,14 @@ async function handle(req, res, url, body) {
 		if (level > 3) throw new ApiError(400, '最多三级分类');
 		const [dup] = await pool.query('SELECT id FROM categories WHERE name = ? AND parent_id <=> ?', [name, parent ? parent.id : null]);
 		if (dup.length) throw new ApiError(400, `同级下已有「${name}」，换个名字吧`);
-		const [r] = await pool.query('INSERT INTO categories (name, level, parent_id, created_by, updated_by) VALUES (?, ?, ?, ?, ?)', [name, level, parent ? parent.id : null, auth.username, auth.username]);
+		let r;
+		try {
+			[r] = await pool.query('INSERT INTO categories (name, level, parent_id, created_by, updated_by) VALUES (?, ?, ?, ?, ?)', [name, level, parent ? parent.id : null, auth.username, auth.username]);
+		} catch (e) {
+			// 同级同名唯一键兜底：并发竞态时映射为 400
+			if (e.code === 'ER_DUP_ENTRY') throw new ApiError(400, `同级下已有「${name}」，换个名字吧`);
+			throw e;
+		}
 		return send(res, 200, { id: r.insertId, name, level, parent_id: parent ? parent.id : null });
 	}
 	if (p === '/api/categories/import' && m === 'POST') {
@@ -458,7 +501,17 @@ async function handle(req, res, url, body) {
 					failed.push({ row: i + 1, cols, reason: '同级下已存在同名分类' });
 					continue;
 				}
-				const [r] = await conn.query('INSERT INTO categories (name, level, parent_id, created_by, updated_by) VALUES (?, ?, ?, ?, ?)', [name, level, parent_id, auth.username, auth.username]);
+				let r;
+				try {
+					[r] = await conn.query('INSERT INTO categories (name, level, parent_id, created_by, updated_by) VALUES (?, ?, ?, ?, ?)', [name, level, parent_id, auth.username, auth.username]);
+				} catch (e) {
+					// 同级同名唯一键兜底：并发竞态冲突按行记录失败，不影响其余行（与 Rust 后端一致）
+					if (e.code === 'ER_DUP_ENTRY') {
+						failed.push({ row: i + 1, cols, reason: '同级下已存在同名分类' });
+						continue;
+					}
+					throw e;
+				}
 				if (!by_name.has(name)) by_name.set(name, []);
 				by_name.get(name).push({ id: r.insertId, name, level, parent_id });
 				created++;
@@ -484,7 +537,13 @@ async function handle(req, res, url, body) {
 			if (!row.length) throw new ApiError(404, '分类不存在');
 			const [dup] = await pool.query('SELECT id FROM categories WHERE name = ? AND parent_id <=> ? AND id <> ?', [name, row[0].parent_id, id]);
 			if (dup.length) throw new ApiError(400, `同级下已有「${name}」，换个名字吧`);
-			await pool.query('UPDATE categories SET name = ?, updated_by = ? WHERE id = ?', [name, auth.username, id]);
+			try {
+				await pool.query('UPDATE categories SET name = ?, updated_by = ? WHERE id = ?', [name, auth.username, id]);
+			} catch (e) {
+				// 同级同名唯一键兜底：并发竞态时映射为 400
+				if (e.code === 'ER_DUP_ENTRY') throw new ApiError(400, `同级下已有「${name}」，换个名字吧`);
+				throw e;
+			}
 			return send(res, 200, { id });
 		}
 		if (m === 'DELETE') {
@@ -606,7 +665,11 @@ async function handle(req, res, url, body) {
 			const [ins] = await conn.query(
 				'INSERT INTO products (code, name, category_id, product_type, unit, spec, created_by, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
 				[code, name, cid, type, unit, String(body.spec ?? '').trim(), auth.username, auth.username]
-			);
+			).catch((e) => {
+				// 同分类同名唯一键兜底：并发竞态时映射为 400
+				if (e.code === 'ER_DUP_ENTRY') throw new ApiError(400, `该分类下已存在同名商品「${name}」`);
+				throw e;
+			});
 			insertId = ins.insertId;
 			for (const it of bcList) {
 				try {
@@ -674,7 +737,11 @@ async function handle(req, res, url, body) {
 				await conn.query(
 					'UPDATE products SET name = ?, category_id = ?, unit = ?, spec = ?, updated_by = ? WHERE id = ?',
 					[name, cid, unit, String(body.spec ?? '').trim(), auth.username, id]
-				);
+				).catch((e) => {
+					// 同分类同名唯一键兜底：并发竞态时映射为 400
+					if (e.code === 'ER_DUP_ENTRY') throw new ApiError(400, `该分类下已存在同名商品「${name}」`);
+					throw e;
+				});
 				await conn.query('DELETE FROM product_barcodes WHERE product_id = ?', [id]);
 				for (const it of bcList) {
 					try {
@@ -710,7 +777,7 @@ async function handle(req, res, url, body) {
 	// ---- 用户 ----
 	if (p === '/api/users' && m === 'GET') {
 		const auth = await getAuth(req);
-		await requirePerm(auth, 'menu:permission');
+		await requirePerm(auth, 'menu:permission:users');
 		const USER_SELECT = `SELECT id, username, display_name, role, created_by, updated_by,
 			 DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:%s') AS created_at,
 			 DATE_FORMAT(updated_at, '%Y-%m-%d %H:%i:%s') AS updated_at
@@ -817,7 +884,8 @@ async function handle(req, res, url, body) {
 			const [tgt] = await pool.query('SELECT username FROM users WHERE id = ?', [id]);
 			if (!tgt.length) throw new ApiError(404, '用户不存在');
 			const tgtName = tgt[0].username;
-			// 与 Rust 后端一致：role_ids 重设角色，并同步 legacy role 列；禁止取消自己的管理员角色
+			// 与 Rust 后端一致：role_ids 重设角色，并同步 legacy role 列；
+			// 防止移除最后一个管理员（自己的场景单独提示）
 			if (Array.isArray(body.role_ids)) {
 				const codes = [];
 				for (const rid of body.role_ids) {
@@ -825,7 +893,14 @@ async function handle(req, res, url, body) {
 					if (!rr[0]) throw new ApiError(400, `角色 ${rid} 不存在`);
 					codes.push(rr[0].code);
 				}
-				if (id === auth.id && !codes.includes('admin')) throw new ApiError(400, '不能取消自己的管理员角色');
+				const [hadAdmin] = await pool.query(
+					"SELECT ur.id FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = ? AND r.code = 'admin'", [id]);
+				if (hadAdmin.length && !codes.includes('admin')) {
+					if (id === auth.id) throw new ApiError(400, '不能取消自己的管理员角色');
+					const [others] = await pool.query(
+						"SELECT ur.user_id FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE r.code = 'admin' AND ur.user_id <> ? LIMIT 1", [id]);
+					if (!others.length) throw new ApiError(400, '系统必须至少保留一名管理员');
+				}
 				await pool.query('DELETE FROM user_roles WHERE user_id = ?', [id]);
 				for (const rid of body.role_ids) await pool.query('INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)', [id, rid]);
 				await pool.query('UPDATE users SET role = ? WHERE id = ?', [codes.includes('admin') ? 'admin' : 'operator', id]);
@@ -854,16 +929,16 @@ async function handle(req, res, url, body) {
 		}
 	}
 
-	// ---- 角色 / 权限（权限码与 Rust 后端一致：menu:permission / btn:permission:*） ----
+	// ---- 角色 / 权限（权限码与 Rust 后端一致：menu:permission:roles / btn:permission:*） ----
 	if (p === '/api/permissions') {
 		const auth = await getAuth(req);
-		await requirePerm(auth, 'menu:permission');
+		await requirePerm(auth, 'menu:permission:roles');
 		const [rows] = await pool.query('SELECT id, code, type, name, parent_code, sort_order FROM permissions ORDER BY sort_order, id');
 		return send(res, 200, rows);
 	}
 	if (p === '/api/roles' && m === 'GET') {
 		const auth = await getAuth(req);
-		await requirePerm(auth, 'menu:permission');
+		await requirePerm(auth, 'menu:permission:roles');
 		const [rows] = await pool.query('SELECT id, code, name, remark, is_system FROM roles ORDER BY id');
 		return send(res, 200, rows);
 	}
@@ -883,7 +958,7 @@ async function handle(req, res, url, body) {
 		const id = Number(mm[1]);
 		const auth = await getAuth(req);
 		if (m === 'GET') {
-			await requirePerm(auth, 'menu:permission');
+			await requirePerm(auth, 'menu:permission:roles');
 			// 与 Rust 后端一致：全量权限的三态映射（未配置的为 none）
 			const [rows] = await pool.query(
 				'SELECT p.code, rp.state FROM permissions p LEFT JOIN role_permissions rp ON rp.permission_id = p.id AND rp.role_id = ? ORDER BY p.sort_order, p.id',

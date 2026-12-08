@@ -126,7 +126,7 @@ async fn permissions(
     auth: AuthUser,
     State(state): State<AppState>,
 ) -> AppResult<Json<Vec<PermRow>>> {
-    require_perm(&auth, &state.db, "menu:permission").await?;
+    require_perm(&auth, &state.db, "menu:permission:roles").await?;
     let rows = sqlx::query_as::<_, PermRow>(
         "SELECT id, code, type, name, parent_code, sort_order FROM permissions ORDER BY sort_order, id",
     )
@@ -158,7 +158,7 @@ pub struct RoleInput {
 
 /// GET /api/roles —— 角色列表
 async fn roles(auth: AuthUser, State(state): State<AppState>) -> AppResult<Json<Vec<RoleRow>>> {
-    require_perm(&auth, &state.db, "menu:permission").await?;
+    require_perm(&auth, &state.db, "menu:permission:roles").await?;
     let rows = sqlx::query_as::<_, RoleRow>(
         "SELECT id, code, name, remark, is_system, created_by, updated_by,
                 DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%s') AS created_at,
@@ -272,7 +272,7 @@ async fn role_perms(
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> AppResult<Json<Value>> {
-    require_perm(&auth, &state.db, "menu:permission").await?;
+    require_perm(&auth, &state.db, "menu:permission:roles").await?;
     let rows: Vec<(String, Option<String>)> = sqlx::query_as(
         "SELECT p.code, rp.state FROM permissions p
          LEFT JOIN role_permissions rp ON rp.permission_id = p.id AND rp.role_id = ?

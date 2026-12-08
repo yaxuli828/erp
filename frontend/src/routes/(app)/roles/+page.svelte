@@ -18,6 +18,7 @@
 	let roleEditId = $state(0);
 	let roleForm = $state({ code: '', name: '', remark: '' });
 	let states = $state({});
+	let statesLoaded = $state(false);
 
 	let showPerm = $state(false);
 	let permRoleId = $state(0);
@@ -34,8 +35,8 @@
 		try {
 			[roles, perms] = await Promise.all([api('/api/roles'), api('/api/permissions')]);
 		} catch (e) {
-			if (e.status === 401) await goto('/login');
-			else if (e.status === 403) await goto('/');
+			// 401 由 api.js 统一跳转登录页；403 回首页
+			if (e.status === 403) await goto('/');
 			else error = e.message;
 		}
 	}
@@ -62,16 +63,21 @@
 	function startCreateRole() {
 		roleEditId = 0;
 		roleForm = { code: '', name: '', remark: '' };
+		states = {};
+		statesLoaded = true;
 		showRole = true;
 	}
 
 	async function startEditRole(r) {
 		roleEditId = r.id;
 		roleForm = { code: r.code, name: r.name, remark: r.remark || '' };
+		states = {};
+		statesLoaded = false;
 		try {
 			states = await api(`/api/roles/${r.id}/permissions`);
+			statesLoaded = true;
 		} catch {
-			states = {};
+			// 拉取失败：保持未加载标记，保存时不提交权限部分，避免清空该角色现有权限
 		}
 		showRole = true;
 	}
@@ -96,6 +102,7 @@
 			return;
 		}
 		saving = true;
+		const wasEdit = !!roleEditId;
 		try {
 			if (roleEditId) {
 				await api(`/api/roles/${roleEditId}`, {
@@ -112,10 +119,16 @@
 				showToast('角色已创建');
 			}
 			if (roleForm.code !== 'admin') {
-				await api(`/api/roles/${roleEditId}/permissions`, {
-					method: 'PUT',
-					body: JSON.stringify({ states })
-				});
+				if (!statesLoaded) {
+					showToast('权限配置加载失败，本次仅保存基本信息（权限未改动）');
+				} else if (wasEdit && Object.keys(states).length === 0) {
+					// 编辑已有角色且未配置任何权限：跳过权限提交，避免误清空
+				} else {
+					await api(`/api/roles/${roleEditId}/permissions`, {
+						method: 'PUT',
+						body: JSON.stringify({ states })
+					});
+				}
 			}
 			showRole = false;
 			await load();
@@ -197,7 +210,9 @@
 	{:else if col.key === 'updated_at'}{row.updated_at || '-'}
 	{:else if col.key === 'ops'}
 		{#if row.is_system}
-			<button onclick={() => openPerms(row)}>配置权限</button>
+			{#if session.can('btn:permission:update')}
+				<button onclick={() => openPerms(row)}>配置权限</button>
+			{/if}
 		{:else}
 			{#if session.can('btn:permission:update')}
 				<button onclick={() => startEditRole(row)}>配置权限</button>
@@ -259,6 +274,7 @@
 		<div class="modal xwide" role="dialog" aria-modal="true" onclick={(e) => e.stopPropagation()}>
 			{#if toast}<div class="toast" role="alert">{toast}</div>{/if}>
 			<h2>{roleEditId ? '配置权限' : '新增角色'}</h2>
+			{#if roleEditId && !statesLoaded}<p class="warn">权限配置加载失败：保存时不会改动该角色的权限。请关闭后重试，或检查网络后重新打开。</p>{/if}
 			<form onsubmit={(e) => { e.preventDefault(); saveRole(); }}>
 				<div class="row3">
 					<label>编码 *<input bind:value={roleForm.code} disabled={!!roleEditId} autocomplete="off" /></label>
@@ -307,6 +323,7 @@
 	.tag.system { background: #e6f4ff; color: #1677ff; }
 	.muted { color: #999; font-size: 0.85rem; }
 	.error { color: #c0392b; }
+	.warn { color: #b45309; background: #fffbeb; border: 1px solid #fde68a; border-radius: 4px; padding: 0.4rem 0.7rem; font-size: 0.85rem; margin: -0.4rem 0 0.8rem; }
 	.overlay { position: fixed; inset: 0; background: rgb(0 0 0 / 0.35); display: flex; align-items: center; justify-content: center; z-index: 50; }
 	.modal { background: #fff; border-radius: 8px; padding: 1.2rem 1.4rem; width: 360px; max-width: 92vw; max-height: 80vh; overflow-y: auto; box-shadow: 0 4px 20px rgb(0 0 0 / 0.18); }
 	.modal.wide { width: 480px; }

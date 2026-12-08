@@ -29,8 +29,8 @@
 		try {
 			[users, roles] = await Promise.all([api('/api/users'), api('/api/roles')]);
 		} catch (e) {
-			if (e.status === 401) await goto('/login');
-			else if (e.status === 403) await goto('/');
+			// 401 由 api.js 统一跳转登录页；403 回首页
+			if (e.status === 403) await goto('/');
 			else error = e.message;
 		}
 	}

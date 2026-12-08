@@ -6,6 +6,7 @@ mod rbac;
 mod units;
 mod users;
 
+use crate::error::{AppError, AppResult};
 use crate::AppState;
 use axum::Router;
 use serde::Deserialize;
@@ -44,11 +45,19 @@ pub struct PageQuery {
 }
 
 impl PageQuery {
-    /// 归一化分页参数；未请求分页（或缺省 page_size / 非法值）时返回 None
-    pub fn resolve(&self) -> Option<(i64, i64)> {
-        let page_size = self.page_size.as_deref()?.trim().parse::<i64>().ok()?;
+    /// 归一化分页参数；未请求分页（不传 page_size）时返回 None（兼容旧行为返回全量）。
+    /// page_size 非法（无法解析 / 非正数）时返回 400，不再静默退化为全表查询；
+    /// page 做溢出钳制，保证 (page - 1) * page_size 不超出 i64。
+    pub fn resolve(&self) -> AppResult<Option<(i64, i64)>> {
+        let Some(raw) = self.page_size.as_deref() else {
+            return Ok(None);
+        };
+        let page_size = raw
+            .trim()
+            .parse::<i64>()
+            .map_err(|_| AppError::BadRequest("page_size 必须为正整数".into()))?;
         if page_size <= 0 {
-            return None;
+            return Err(AppError::BadRequest("page_size 必须为正整数".into()));
         }
         let page_size = page_size.min(MAX_PAGE_SIZE);
         let page = self
@@ -57,6 +66,9 @@ impl PageQuery {
             .and_then(|s| s.trim().parse::<i64>().ok())
             .unwrap_or(1)
             .max(1);
-        Some((page, page_size))
+        // 防溢出：page 钳制到 (page-1)*page_size <= i64::MAX
+        let max_page = i64::MAX / page_size;
+        let page = page.min(max_page.saturating_add(1));
+        Ok(Some((page, page_size)))
     }
 }

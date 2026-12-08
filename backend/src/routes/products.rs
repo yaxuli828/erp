@@ -180,7 +180,7 @@ async fn list(
     }
 
     // 分页：传 page_size 时返回 {items,total,page,page_size}
-    if let Some((page, page_size)) = qry.page.resolve() {
+    if let Some((page, page_size)) = qry.page.resolve()? {
         let count_sql = format!("SELECT COUNT(*) FROM ({base}) AS t");
         let (total,): (i64,) = bind_filters!(sqlx::query_as::<_, (i64,)>(&count_sql))
             .fetch_one(&state.db)
@@ -285,7 +285,7 @@ async fn create(
     let id = {
         // 商品与条码在同一事务写入，避免半截数据；条码唯一键冲突映射为 400
         let mut tx = state.db.begin().await?;
-        let id = sqlx::query(
+        let res = sqlx::query(
             "INSERT INTO products (code, name, category_id, product_type, unit, spec, created_by, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&code)
@@ -297,8 +297,17 @@ async fn create(
         .bind(&auth.username)
         .bind(&auth.username)
         .execute(&mut *tx)
-        .await?
-        .last_insert_id() as i64;
+        .await;
+        // 同分类同名唯一键兜底：并发下先查后插竞态时映射为 400
+        let id = match res {
+            Ok(r) => r.last_insert_id() as i64,
+            Err(e) if is_duplicate_key(&e) => {
+                return Err(AppError::BadRequest(format!(
+                    "该分类下已存在同名商品「{name}」"
+                )));
+            }
+            Err(e) => return Err(e.into()),
+        };
         insert_barcodes(&mut tx, id, &bc_list).await?;
         tx.commit().await?;
         id
@@ -413,7 +422,7 @@ async fn update(
     // 商品更新与条码重写在同一事务，避免半截数据；条码唯一键冲突映射为 400
     {
         let mut tx = state.db.begin().await?;
-        sqlx::query(
+        let res = sqlx::query(
             "UPDATE products SET name = ?, category_id = ?, unit = ?, spec = ?, updated_by = ? WHERE id = ?",
         )
         .bind(&name)
@@ -423,7 +432,16 @@ async fn update(
         .bind(&auth.username)
         .bind(id)
         .execute(&mut *tx)
-        .await?;
+        .await;
+        // 同分类同名唯一键兜底：并发下先查后改竞态时映射为 400
+        if let Err(e) = res {
+            if is_duplicate_key(&e) {
+                return Err(AppError::BadRequest(format!(
+                    "该分类下已存在同名商品「{name}」"
+                )));
+            }
+            return Err(e.into());
+        }
         sqlx::query("DELETE FROM product_barcodes WHERE product_id = ?")
             .bind(id)
             .execute(&mut *tx)

@@ -33,9 +33,9 @@ Base URL：`http://localhost:8080`（前端 dev 经 Vite 代理 `/api`）。
 
 | 方法 | 路径 | 所需权限 | 说明 |
 |---|---|---|---|
-| GET | `/api/users` | `menu:permission` | 用户列表（含角色编码、建立/修改人与时间）；支持可选分页 |
+| GET | `/api/users` | `menu:permission:users` | 用户列表（含角色编码、建立/修改人与时间）；支持可选分页 |
 | POST | `/api/users` | `btn:permission:create` | `{username, password, display_name?, role_ids[]}`；用户名为空或密码 <6 位 400；用户名重复 400 |
-| PUT | `/api/users/{id}` | `btn:permission:update` | 可选字段 `display_name / password / role_ids`；密码 <6 位 400；不能取消自己的 admin 角色；全部变更同一事务 |
+| PUT | `/api/users/{id}` | `btn:permission:update` | 可选字段 `display_name / password / role_ids`；密码 <6 位 400；role_ids 中角色不存在 400；不能取消自己的 admin 角色，且系统至少保留一名管理员；全部变更同一事务 |
 | DELETE | `/api/users/{id}` | `btn:permission:delete` | 不能删自己；成功 204 |
 | POST | `/api/users/import` | `btn:permission:import` | `{items:[{username, password, display_name?, role?}]}` → `{total, created, failed:[{row, cols, reason}]}`（前端已解析 Excel） |
 
@@ -43,12 +43,12 @@ Base URL：`http://localhost:8080`（前端 dev 经 Vite 代理 `/api`）。
 
 | 方法 | 路径 | 所需权限 | 说明 |
 |---|---|---|---|
-| GET | `/api/permissions` | `menu:permission` | 权限目录 `[{id, code, type, name, parent_code, sort_order}]` |
-| GET | `/api/roles` | `menu:permission` | 角色列表 |
+| GET | `/api/permissions` | `menu:permission:roles` | 权限目录 `[{id, code, type, name, parent_code, sort_order}]` |
+| GET | `/api/roles` | `menu:permission:roles` | 角色列表 |
 | POST | `/api/roles` | `btn:permission:create` | `{code, name, remark?}`；code 重复 400 |
 | PUT | `/api/roles/{id}` | `btn:permission:update` | 系统角色（is_system）403 |
 | DELETE | `/api/roles/{id}` | `btn:permission:delete` | 系统角色 403；已分配用户 400 |
-| GET | `/api/roles/{id}/permissions` | `menu:permission` | `{code: "allow"/"deny"/"none"}` 全量三态映射 |
+| GET | `/api/roles/{id}/permissions` | `menu:permission:roles` | `{code: "allow"/"deny"/"none"}` 全量三态映射 |
 | PUT | `/api/roles/{id}/permissions` | `btn:permission:update` | `{states: {code: allow/deny/none}}` 整体替换；admin 角色 403；未知编码/非法状态 400 |
 
 ## 单位 `/api/units`

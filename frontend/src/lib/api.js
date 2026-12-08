@@ -29,16 +29,36 @@ function handleUnauthorized() {
 	});
 }
 
+// 请求默认超时（毫秒）：避免请求悬挂导致页面一直转圈
+export const API_TIMEOUT_MS = 15000;
+
 /**
  * 带鉴权的 fetch 封装：自动附加 Bearer token，
- * 401 时清除令牌与会话并跳转登录页，非 2xx 抛出后端错误信息
+ * 401 时清除令牌与会话并跳转登录页，非 2xx 抛出后端错误信息。
+ * 支持 options.signal（调用方可主动取消）与 options.timeout（覆盖默认超时）。
  */
 export async function api(path, options = {}) {
 	const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
 	const token = getToken();
 	if (token) headers.Authorization = `Bearer ${token}`;
+	const { signal, timeout, ...rest } = options;
 
-	const res = await fetch(path, { ...options, headers });
+	// 超时与调用方 signal 合并
+	const ctrl = new AbortController();
+	const timer = setTimeout(() => ctrl.abort(), timeout ?? API_TIMEOUT_MS);
+	const onAbort = () => ctrl.abort();
+	signal?.addEventListener('abort', onAbort);
+
+	let res;
+	try {
+		res = await fetch(path, { ...rest, headers, signal: ctrl.signal });
+	} catch (e) {
+		if (ctrl.signal.aborted) throw new Error('请求超时，请稍后重试');
+		throw e;
+	} finally {
+		clearTimeout(timer);
+		signal?.removeEventListener('abort', onAbort);
+	}
 
 	if (res.status === 401) {
 		handleUnauthorized();

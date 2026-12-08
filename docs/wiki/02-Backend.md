@@ -94,11 +94,11 @@ Router::new()
 
 ### users（[routes/users.rs](file:///Users/liyaxu/Documents/trae_projects/ERP/backend/src/routes/users.rs)）
 
-- `list` / `create` / `update` / `remove` / `import`，分别要求 `menu:permission`、`btn:permission:create|update|delete|import`；`list` 支持可选 `page`/`page_size` 分页。
+- `list` / `create` / `update` / `remove` / `import`，分别要求 `menu:permission:users`、`btn:permission:create|update|delete|import`；`list` 支持可选 `page`/`page_size` 分页。
 - `create`/`update`：写 `users` + 事务重建 `user_roles`；`users.role` 是 **legacy 冗余列**（有 admin 角色 → 'admin'，否则 'operator'），与角色表并存同步。`create`/`update` 的全部写入（角色、显示名、密码、updated_by）在**同一事务**内，且输入校验（密码 ≥6）先于任何写入；并发下 username 唯一键冲突（1062）映射为 400。
 - **改密码时 `token_version + 1`**：该用户所有旧 JWT 立即失效。
 - **审计日志**：改密码（`user.password`）、删除用户（`user.delete`）、用户导入（`user.import`）写入 `audit_logs`；写失败只告警。`remove` 在删除**前**取用户名，保证审计 target 正确。
-- 防呆：不能取消自己的 admin 角色（update）、不能删除自己（remove）。
+- 防呆：不能取消自己的 admin 角色（update）、不能删除自己（remove）；`update` 校验 role_ids 存在性（不存在 400），且移除某用户 admin 角色时要求系统至少保留一名管理员绑定。
 - `import`：接收前端解析后的 `{items:[...]}`，**整体事务**（任一行 SQL 出错全部回滚），逐行校验（用户名必填/密码≥6/库内与文件内去重/角色编码存在），返回 `{total, created, failed:[{row, cols, reason}]}`——失败行可回传前端导出。
 - `user_role_codes(state, user_id)`：查角色编码列表（列表页展示用）。
 
@@ -155,7 +155,7 @@ Router::new()
 
 - JWT HS256 手工实现（`crypto.createHmac`），与 `jsonwebtoken` 互认；claims 相同（sub/username/role/exp/tv）。
 - 密码用 `bcryptjs`，与 Rust `bcrypt` 互认。
-- 权限合并规则复制 `rbac.rs`（deny 优先）；`requirePerm` 同样先比对 `token_version`；**权限码与 Rust 完全一致**（用户/角色管理用 `menu:permission` + `btn:permission:*`，不存在 `btn:users:*`）。
+- 权限合并规则复制 `rbac.rs`（deny 优先）；`requirePerm` 同样先比对 `token_version`；**权限码与 Rust 完全一致**（用户管理用 `menu:permission:users`，角色/权限管理用 `menu:permission:roles`，按钮操作用 `btn:permission:*`，不存在 `btn:users:*`）。
 - 导入接口同样使用单连接事务（失败行号从 1 起，与 Rust 一致）；商品编码同样走 `product_code_seq` 原子取号；商品 create/update 同样单连接事务 + `ER_DUP_ENTRY`→400。
 - 登录/注册响应同样返回 `{token, user}`；登录同样有内存版失败限速（15 分钟 10 次 → 429）；`/api/units/convert` 同样校验登录态，且返回结构与缺省一致（`{from, to, qty, result}`，qty 缺省 1，6 位小数，单位不存在 404）。
 - units 列表同样实现 `data:units:all/own` 数据范围与 `?type=` 筛选；units 创建同样只允许计数单位（唯一键冲突 → 400）；角色删除同样拒绝已分配用户的角色；删分类同样检查商品引用；用户创建/改密/导入同样校验密码 ≥6。
