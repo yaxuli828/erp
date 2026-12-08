@@ -82,6 +82,47 @@
 	const gearOk = $derived(!colsPerm || session.can(colsPerm));
 
 	const hasRows = $derived(rows.length > 0);
+
+	// ---- 占位行：固定高度列表里数据不足时，用交替色空行把下方空白补满 ----
+	// 占位行是真实 <tr>，自动套用既有 tbody tr:nth-child(even) 斑马纹规则，无需单独配色
+	const totalCols = $derived(shownCols.length + (opsCol ? 1 : 0) + (showIndex ? 1 : 0));
+	let scrollEl = $state(/** @type {HTMLElement | null} */ (null));
+	let fillerCount = $state(0);
+	let fillerH = $state(0);
+
+	function recomputeFiller() {
+		if (!scrollEl) return;
+		const thead = scrollEl.querySelector('thead');
+		const tbody = scrollEl.querySelector('tbody');
+		if (!thead || !tbody) return;
+		// 只数真实行（数据行或空提示行），排除上一轮渲染的占位行，避免自激
+		const realRows = tbody.querySelectorAll('tr:not(.filler)');
+		if (realRows.length === 0) {
+			fillerCount = 0;
+			return;
+		}
+		// 行高取首个真实行实测值（含操作列按钮的行更高，实测才能对齐）
+		const h = realRows[0].getBoundingClientRect().height;
+		if (!h) return;
+		const avail = scrollEl.clientHeight - thead.getBoundingClientRect().height;
+		const fit = Math.floor(avail / h);
+		fillerH = h;
+		fillerCount = Math.max(0, fit - realRows.length);
+	}
+
+	$effect(() => {
+		// 依赖数据 / 列配置：变化后重算占位行数；容器尺寸变化（窗口缩放等）由 ResizeObserver 触发
+		void rows;
+		void shownCols;
+		if (!scrollEl) return;
+		const raf = requestAnimationFrame(recomputeFiller);
+		const ro = new ResizeObserver(recomputeFiller);
+		ro.observe(scrollEl);
+		return () => {
+			cancelAnimationFrame(raf);
+			ro.disconnect();
+		};
+	});
 </script>
 
 <div class="table-card" class:with-gear={gearOk}>
@@ -93,7 +134,7 @@
 			</svg>
 		</button>
 	{/if}
-	<div class="table-scroll">
+	<div class="table-scroll" bind:this={scrollEl}>
 		<table>
 			<thead>
 				<tr>
@@ -118,8 +159,11 @@
 						</tr>
 					{/each}
 				{:else}
-					<tr><td colspan={shownCols.length + (opsCol ? 1 : 0) + (showIndex ? 1 : 0)} class="muted">{emptyText}</td></tr>
+					<tr><td colspan={totalCols} class="muted">{emptyText}</td></tr>
 				{/if}
+				{#each { length: fillerCount } as _, fi (fi)}
+					<tr class="filler" aria-hidden="true"><td colspan={totalCols} style="height:{fillerH}px"></td></tr>
+				{/each}
 			</tbody>
 		</table>
 	</div>
@@ -167,7 +211,9 @@
 	td { padding: 0.65rem 0.9rem; border-bottom: 1px solid #f0f0f0; font-size: 0.9rem; white-space: nowrap; }
 	tbody tr:last-child td { border-bottom: none; }
 	tbody tr:nth-child(even) td { background: #fafafa; }
-	tbody tr:hover td { background: #f0f7ff; }
+	tbody tr:not(.filler):hover td { background: #f0f7ff; }
+	/* 占位行：无内边距、按实测行高撑开，高度含底边框，与真实行对齐；斑马纹由 nth-child 规则自动套用 */
+	tbody tr.filler td { padding: 0; box-sizing: border-box; }
 	.ops { white-space: nowrap; }
 	.ops :global(button) { padding: 0.25rem 0.7rem; font-size: 0.85rem; background: #fff; border: 1px solid #d9d9d9; border-radius: 4px; color: #1677ff; cursor: pointer; margin-right: 0.3rem; }
 	.ops :global(button.danger) { color: #c0392b; }
