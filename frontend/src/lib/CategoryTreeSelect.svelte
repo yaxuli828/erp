@@ -248,7 +248,7 @@
 		border: 1px solid #ccc;
 		border-radius: 4px;
 		background: #fff;
-		font-size: 0.9rem;
+		/* 不设 font-size/family：与弹窗内 input/Combobox（同为 UA 默认控件字体）保持一致 */
 		color: #333;
 		cursor: pointer;
 		text-align: left;
