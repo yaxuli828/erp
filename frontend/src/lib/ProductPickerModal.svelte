@@ -77,7 +77,7 @@
 
 	// ---- 勾选状态（初始化自 selected；跨页/翻页保持）----
 	let checked = $state(new Set());
-	let checkedInfo = $state({}); // id -> {name, code}，用于「查看已选」面板展示
+	let checkedInfo = $state({}); // id -> {name, code, unit}，用于「查看已选」面板展示
 
 	onMount(async () => {
 		try {
@@ -124,7 +124,7 @@
 		const next = new Set(checked);
 		if (ev.currentTarget.checked) {
 			next.add(p.id);
-			checkedInfo = { ...checkedInfo, [p.id]: { name: p.name, code: p.code } };
+			checkedInfo = { ...checkedInfo, [p.id]: { name: p.name, code: p.code, unit: p.unit } };
 		} else {
 			next.delete(p.id);
 		}
@@ -142,7 +142,7 @@
 			for (const p of products) {
 				if (!disabledIds.has(p.id)) {
 					next.add(p.id);
-					checkedInfo = { ...checkedInfo, [p.id]: { name: p.name, code: p.code } };
+					checkedInfo = { ...checkedInfo, [p.id]: { name: p.name, code: p.code, unit: p.unit } };
 				}
 			}
 		} else {
@@ -154,7 +154,7 @@
 	// ---- 已选小面板 ----
 	let showSelected = $state(false);
 	let selList = $derived(
-		[...checked].map((id) => ({ id, ...(checkedInfo[id] || { name: `商品#${id}`, code: '' }) }))
+		[...checked].map((id) => ({ id, ...(checkedInfo[id] || { name: `商品#${id}`, code: '', unit: '' }) }))
 	);
 	function removeSelected(id) {
 		const next = new Set(checked);
@@ -316,15 +316,32 @@
 						<span>已选 {selList.length} 个商品</span>
 						<button type="button" class="sel-close" onclick={() => (showSelected = false)} aria-label="关闭已选面板">×</button>
 					</div>
-					{#each selList as it (it.id)}
-						<div class="sel-item">
-							<span class="sel-name">{it.name}</span>
-							<span class="muted">{it.code}</span>
-							<button type="button" class="sel-del" onclick={() => removeSelected(it.id)} aria-label={`移除 ${it.name}`}>删除</button>
-						</div>
-					{:else}
-						<p class="muted empty">尚未选择商品</p>
-					{/each}
+					<div class="sel-table-wrap">
+						<table class="sel-table">
+							<thead>
+								<tr>
+									<th>编码</th>
+									<th>名称</th>
+									<th>单位</th>
+									<th>操作</th>
+								</tr>
+							</thead>
+							<tbody>
+								{#each selList as it (it.id)}
+									<tr>
+										<td>{it.code}</td>
+										<td class="sel-name" title={it.name}>{it.name}</td>
+										<td>{it.unit || '-'}</td>
+										<td>
+											<button type="button" class="sel-del" onclick={() => removeSelected(it.id)} aria-label={`移除 ${it.name}`}>删除</button>
+										</td>
+									</tr>
+								{:else}
+									<tr><td colspan="4" class="muted sel-empty">尚未选择商品</td></tr>
+								{/each}
+							</tbody>
+						</table>
+					</div>
 				</div>
 			{/if}
 
@@ -564,19 +581,20 @@
 		border-color: #1677ff;
 	}
 
-	/* 已选小面板：覆盖在弹窗内容上层 */
+	/* 已选小面板：覆盖在弹窗内容上层；表格化展示，字体字号与列表页一致 */
 	.sel-panel {
 		position: absolute;
 		top: 56px;
 		right: 24px;
-		width: 320px;
+		width: 400px;
 		max-height: 60vh;
-		overflow-y: auto;
+		display: flex;
+		flex-direction: column;
 		background: #fff;
 		border: 1px solid #e0e0e0;
 		border-radius: 8px;
 		box-shadow: 0 6px 24px rgb(0 0 0 / 0.15);
-		padding: 0.6rem 0.8rem;
+		overflow: hidden;
 		z-index: 60;
 	}
 	.sel-head {
@@ -584,7 +602,10 @@
 		justify-content: space-between;
 		align-items: center;
 		font-weight: 600;
-		margin-bottom: 0.4rem;
+		font-size: 0.9rem;
+		padding: 0.6rem 0.8rem;
+		border-bottom: 1px solid #f0f0f0;
+		flex-shrink: 0;
 	}
 	.sel-close {
 		border: none;
@@ -594,14 +615,31 @@
 		cursor: pointer;
 		padding: 0 4px;
 	}
-	.sel-item {
-		display: flex;
-		align-items: center;
-		gap: 0.5rem;
-		padding: 0.3rem 0;
-		border-bottom: 1px solid #f5f5f5;
+	.sel-table-wrap { overflow-y: auto; min-height: 0; }
+	.sel-table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+	.sel-table th {
+		font-size: 0.85rem;
+		color: #666;
+		font-weight: 600;
+		background: #f5f7fa;
+		text-align: left;
+		padding: 0.5rem 0.7rem;
+		border-bottom: 1px solid #f0f0f0;
+		white-space: nowrap;
+		position: sticky;
+		top: 0;
+		z-index: 1;
 	}
-	.sel-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+	.sel-table td {
+		padding: 0.5rem 0.7rem;
+		border-bottom: 1px solid #f0f0f0;
+		text-align: left;
+		white-space: nowrap;
+		color: #333;
+	}
+	.sel-table tbody tr:last-child td { border-bottom: none; }
+	.sel-name { max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
+	.sel-empty { text-align: center; padding: 1rem; }
 	.sel-del {
 		border: 1px solid #ffccc7;
 		color: #d4380d;
@@ -609,6 +647,7 @@
 		border-radius: 4px;
 		font-size: 0.8rem;
 		padding: 1px 8px;
+		cursor: pointer;
 	}
 	.sel-del:hover { background: #fff2f0; }
 

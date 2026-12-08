@@ -330,7 +330,7 @@
 
 	// ---- 绑定商品（ProductPickerModal）----
 	// 打开选择器前拉取模版绑定商品列表（带 bound_template_id 标记），构造：
-	// selected = 本模版已绑 id；disabledIds = 他模版占用 id；selectedInfo = 已绑商品信息（已选面板回显名称用）；
+	// selected = 本模版已绑 id；disabledIds = 他模版占用 id；selectedInfo = 已绑商品信息（已选面板回显名称/单位用）；
 	// 请求序号防快速切换模版时过期响应错位
 	async function openBind(t) {
 		const seq = ++pickerReqSeq;
@@ -345,7 +345,7 @@
 				rows.filter((p) => p.bound_template_id && p.bound_template_id !== t.id).map((p) => p.id)
 			);
 			const selectedInfo = {};
-			for (const p of mine) selectedInfo[p.id] = { name: p.name, code: p.code };
+			for (const p of mine) selectedInfo[p.id] = { name: p.name, code: p.code, unit: p.unit };
 			pickerInit = { selected, disabledIds, selectedInfo };
 			showPicker = true;
 		} catch (e) {
