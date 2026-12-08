@@ -14,6 +14,9 @@
 	let toast = $state('');
 	let toastTimer = null;
 	let saving = $state(false);
+	// 附加条码区展开态（新增/编辑各自独立）：默认收起，点蓝色「附加条码」链接展开
+	let addBcOpen = $state(false);
+	let editBcOpen = $state(false);
 	let expanded = $state({});
 	let selectedId = $state(0);
 	let query = $state('');
@@ -112,6 +115,7 @@
 		// 左侧树当前选中的一/二级分类不可挂商品：仅当选中项是三级分类时才预填
 		const sel = cats.find((c) => c.id === selectedId);
 		addForm = { name: '', category_id: sel && sel.level === 3 ? selectedId : 0, unit: '', spec: '', brand: '', barcode: '', extras: [], multi_unit: false, convRows: [] };
+		addBcOpen = false;
 		showAdd = true;
 		// 单位下拉需要单位数据；无 menu:units 权限时降级为手输
 		loadUnits();
@@ -123,6 +127,8 @@
 		const seq = ++editReqSeq;
 		showEdit = true;
 		editProd = null;
+		// 已有附加条码的商品直接展开，无附加条码的从收起态开始
+		editBcOpen = false;
 		loadUnits();
 		try {
 			const prod = await api(`/api/products/${row.id}`);
@@ -146,6 +152,8 @@
 					tare: u.tare_weight != null ? String(u.tare_weight) : ''
 				}))
 			};
+			// 回显后：已有附加条码则默认展开，避免用户看不到已存数据
+			editBcOpen = editForm.extras.length > 0;
 		} catch (e) {
 			if (seq !== editReqSeq) return;
 			showToast(e.message);
@@ -567,18 +575,26 @@
 						</div>
 						<label>规格<input bind:value={editForm.spec} /></label>
 						<label>品牌<input bind:value={editForm.brand} placeholder="可留空" /></label>
-						<label>主条码<input bind:value={editForm.barcode} placeholder="可留空" /></label>
+						<label>主条码<input bind:value={editForm.barcode} placeholder="可留空" />
+							<!-- 附加条码入口：与主条码同行右端的蓝色下划线链接，点击展开/收起 -->
+							{#if editForm.extras.length || editBcOpen}
+								<button type="button" class="bc-toggle" onclick={() => (editBcOpen = !editBcOpen)}>{editBcOpen ? '收起附加条码' : `附加条码（${editForm.extras.length}）`}</button>
+							{:else}
+								<button type="button" class="bc-toggle" onclick={() => { editForm.extras.push(''); editBcOpen = true; }}>附加条码</button>
+							{/if}
+						</label>
 					</div>
-					<div class="bc-group">
-						<span class="bc-title">附加条码</span>
-						{#each editForm.extras as _bc, i (i)}
-							<div class="bc-row">
-								<input bind:value={editForm.extras[i]} placeholder={`附加条码 ${i + 1}`} />
-								<button type="button" onclick={() => editForm.extras.splice(i, 1)}>删</button>
-							</div>
-						{/each}
-						<button type="button" class="bc-add" onclick={() => editForm.extras.push('')}>+ 添加附加条码</button>
-					</div>
+					{#if editBcOpen}
+						<div class="bc-group">
+							{#each editForm.extras as _bc, i (i)}
+								<div class="bc-row">
+									<input bind:value={editForm.extras[i]} placeholder={`附加条码 ${i + 1}`} />
+									<button type="button" onclick={() => editForm.extras.splice(i, 1)}>删</button>
+								</div>
+							{/each}
+							<button type="button" class="bc-add" onclick={() => editForm.extras.push('')}>+ 添加附加条码</button>
+						</div>
+					{/if}
 					{@render convEditor(editForm, editProd?.product_type === 'weight')}
 					<div class="actions">
 						{#if session.can('btn:maintenance:delete')}
@@ -621,18 +637,26 @@
 					</div>
 					<label>规格<input bind:value={addForm.spec} /></label>
 					<label>品牌<input bind:value={addForm.brand} placeholder="可留空" /></label>
-					<label>主条码<input bind:value={addForm.barcode} placeholder="可留空" /></label>
+					<label>主条码<input bind:value={addForm.barcode} placeholder="可留空" />
+						<!-- 附加条码入口：与主条码同行右端的蓝色下划线链接，点击展开/收起 -->
+						{#if addForm.extras.length || addBcOpen}
+							<button type="button" class="bc-toggle" onclick={() => (addBcOpen = !addBcOpen)}>{addBcOpen ? '收起附加条码' : `附加条码（${addForm.extras.length}）`}</button>
+						{:else}
+							<button type="button" class="bc-toggle" onclick={() => { addForm.extras.push(''); addBcOpen = true; }}>附加条码</button>
+						{/if}
+					</label>
 				</div>
-				<div class="bc-group">
-					<span class="bc-title">附加条码</span>
-					{#each addForm.extras as _bc, i (i)}
-						<div class="bc-row">
-							<input bind:value={addForm.extras[i]} placeholder={`附加条码 ${i + 1}`} />
-							<button type="button" onclick={() => addForm.extras.splice(i, 1)}>删</button>
-						</div>
-					{/each}
-					<button type="button" class="bc-add" onclick={() => addForm.extras.push('')}>+ 添加附加条码</button>
-				</div>
+				{#if addBcOpen}
+					<div class="bc-group">
+						{#each addForm.extras as _bc, i (i)}
+							<div class="bc-row">
+								<input bind:value={addForm.extras[i]} placeholder={`附加条码 ${i + 1}`} />
+								<button type="button" onclick={() => addForm.extras.splice(i, 1)}>删</button>
+							</div>
+						{/each}
+						<button type="button" class="bc-add" onclick={() => addForm.extras.push('')}>+ 添加附加条码</button>
+					</div>
+				{/if}
 				{@render convEditor(addForm, addType === 'weight')}
 				<div class="actions">
 					<button type="button" onclick={() => (showAdd = false)}>取消</button>
@@ -716,6 +740,9 @@
 	.grid-cell { position: relative; }
 	.grid-cell .mu-float { position: absolute; top: 0; right: 0; margin-bottom: 0; }
 	.bc-group { display: flex; flex-direction: column; }
+	/* 附加条码入口链接：与主条码输入框同行右端，蓝色 + 下划线 */
+	.bc-toggle { align-self: flex-end; margin-top: 0.3rem; padding: 0; border: none; background: none; color: #1677ff; font-size: 0.85rem; text-decoration: underline; cursor: pointer; }
+	.bc-toggle:hover { color: #4096ff; }
 	.bc-title { display: block; font-size: 0.85rem; color: #666; margin-bottom: 0.6rem; }
 	.bc-row { display: flex; gap: 0.5rem; align-items: center; margin-bottom: 0.6rem; }
 	.bc-row input { flex: 1; width: 100%; padding: 0.45rem; border: 1px solid #ccc; border-radius: 4px; }
