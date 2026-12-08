@@ -3,10 +3,44 @@ use axum::routing::get;
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use crate::auth::{hash_password, issue_token, verify_password, AuthUser};
 use crate::error::{AppError, AppResult};
 use crate::AppState;
+
+// ---------- 登录限速（内存版）：窗口内失败过多则暂时拒绝 ----------
+const LOGIN_MAX_FAILS: u32 = 10;
+const LOGIN_FAIL_WINDOW: Duration = Duration::from_secs(15 * 60);
+
+fn login_fails() -> &'static Mutex<HashMap<String, (u32, Instant)>> {
+    static FAILS: OnceLock<Mutex<HashMap<String, (u32, Instant)>>> = OnceLock::new();
+    FAILS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// 是否已被限速（窗口内失败次数达到上限）
+fn login_blocked(username: &str) -> bool {
+    let Ok(m) = login_fails().lock() else { return false };
+    m.get(username)
+        .is_some_and(|(n, t)| *n >= LOGIN_MAX_FAILS && t.elapsed() < LOGIN_FAIL_WINDOW)
+}
+
+/// 记录一次登录失败（窗口滚动：距首次失败超过窗口则重新计数）
+fn login_record_fail(username: &str) {
+    let Ok(mut m) = login_fails().lock() else { return };
+    m.retain(|_, (_, t)| t.elapsed() < LOGIN_FAIL_WINDOW);
+    let e = m.entry(username.to_string()).or_insert((0, Instant::now()));
+    e.0 += 1;
+}
+
+/// 登录成功后清除失败计数
+fn login_clear(username: &str) {
+    if let Ok(mut m) = login_fails().lock() {
+        m.remove(username);
+    }
+}
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -53,28 +87,39 @@ async fn register(
     }
 
     let hash = hash_password(&payload.password)?;
-    let id = sqlx::query(
-        "INSERT INTO users (username, password_hash, display_name, role) VALUES (?, ?, ?, 'admin')",
-    )
-    .bind(&username)
-    .bind(hash)
-    .bind(payload.display_name.as_deref().unwrap_or(""))
-    .execute(&state.db)
-    .await?
-    .last_insert_id() as i64;
-
-    // 首个用户绑定 admin 角色
-    if let Some(rid) = sqlx::query_as::<_, (i64,)>("SELECT id FROM roles WHERE code = 'admin'")
-        .fetch_optional(&state.db)
-        .await?
-    {
-        sqlx::query("INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)")
-            .bind(id)
-            .bind(rid.0)
-            .execute(&state.db)
-            .await?;
-    }
-    let token = issue_token(id, &username, "admin")?;
+    // 事务写入用户与角色绑定；并发下 username 唯一键冲突(1062)兜底为拒绝，避免创建出两个初始管理员
+    let id = {
+        let mut tx = state.db.begin().await?;
+        let res = sqlx::query(
+            "INSERT INTO users (username, password_hash, display_name, role) VALUES (?, ?, ?, 'admin')",
+        )
+        .bind(&username)
+        .bind(hash)
+        .bind(payload.display_name.as_deref().unwrap_or(""))
+        .execute(&mut *tx)
+        .await;
+        let id = match res {
+            Ok(r) => r.last_insert_id() as i64,
+            Err(e) if crate::routes::is_duplicate_key(&e) => {
+                return Err(AppError::Forbidden("系统已存在用户，无法重复初始化".into()))
+            }
+            Err(e) => return Err(e.into()),
+        };
+        // 首个用户绑定 admin 角色
+        if let Some(rid) = sqlx::query_as::<_, (i64,)>("SELECT id FROM roles WHERE code = 'admin'")
+            .fetch_optional(&mut *tx)
+            .await?
+        {
+            sqlx::query("INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)")
+                .bind(id)
+                .bind(rid.0)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        id
+    };
+    let token = issue_token(id, &username, "admin", 0)?;
     Ok(Json(LoginResponse {
         token,
         user: UserInfo {
@@ -107,6 +152,9 @@ pub struct UserRow {
     pub username: String,
     pub display_name: String,
     pub role: String,
+    /// 登录态版本（不序列化给前端）
+    #[serde(skip)]
+    pub token_version: i64,
 }
 
 #[derive(Debug, Serialize)]
@@ -144,14 +192,26 @@ async fn login(
     if username.is_empty() || payload.password.is_empty() {
         return Err(AppError::BadRequest("用户名和密码不能为空".into()));
     }
+    if login_blocked(&username) {
+        return Err(AppError::TooManyRequests(
+            "登录失败次数过多，请 15 分钟后再试".into(),
+        ));
+    }
 
-    let row: Option<UserRow> =
-        sqlx::query_as("SELECT id, username, display_name, role FROM users WHERE username = ?")
-            .bind(&username)
-            .fetch_optional(&state.db)
-            .await?;
+    let row: Option<UserRow> = sqlx::query_as(
+        "SELECT id, username, display_name, role, token_version FROM users WHERE username = ?",
+    )
+    .bind(&username)
+    .fetch_optional(&state.db)
+    .await?;
 
-    let row = row.ok_or_else(|| AppError::Unauthorized("用户名或密码错误".into()))?;
+    let row = match row {
+        Some(r) => r,
+        None => {
+            login_record_fail(&username);
+            return Err(AppError::Unauthorized("用户名或密码错误".into()));
+        }
+    };
 
     let hash: (String,) = sqlx::query_as("SELECT password_hash FROM users WHERE id = ?")
         .bind(row.id)
@@ -159,10 +219,12 @@ async fn login(
         .await?;
 
     if !verify_password(&payload.password, &hash.0) {
+        login_record_fail(&username);
         return Err(AppError::Unauthorized("用户名或密码错误".into()));
     }
+    login_clear(&username);
 
-    let token = issue_token(row.id, &row.username, &row.role)?;
+    let token = issue_token(row.id, &row.username, &row.role, row.token_version)?;
     let (is_admin, perms) = crate::routes::rbac::load_user_perms(&state.db, row.id).await?;
     let role_codes: Vec<(String,)> =
         sqlx::query_as("SELECT r.code FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = ?")
@@ -181,13 +243,15 @@ async fn login(
     Ok(Json(LoginResponse { token, user: info }))
 }
 
-/// GET /api/auth/me —— 当前登录用户信息
+/// GET /api/auth/me —— 当前登录用户信息（同时校验登录态是否已撤销）
 async fn me(auth: AuthUser, State(state): State<AppState>) -> AppResult<Json<UserInfo>> {
-    let row: Option<UserRow> =
-        sqlx::query_as("SELECT id, username, display_name, role FROM users WHERE id = ?")
-            .bind(auth.id)
-            .fetch_optional(&state.db)
-            .await?;
+    crate::routes::rbac::check_token_version(&state.db, &auth).await?;
+    let row: Option<UserRow> = sqlx::query_as(
+        "SELECT id, username, display_name, role, token_version FROM users WHERE id = ?",
+    )
+    .bind(auth.id)
+    .fetch_optional(&state.db)
+    .await?;
     let row = row.ok_or_else(|| AppError::Unauthorized("用户不存在".into()))?;
     let (is_admin, perms) = crate::routes::rbac::load_user_perms(&state.db, row.id).await?;
     let role_codes: Vec<(String,)> =

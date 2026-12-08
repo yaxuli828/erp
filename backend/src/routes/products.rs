@@ -2,6 +2,7 @@ use axum::extract::{Path, Query, State};
 use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 
 use crate::auth::AuthUser;
 use crate::error::{AppError, AppResult};
@@ -47,6 +48,9 @@ pub struct ListQuery {
     pub category_id: Option<i64>,
     /// 名称 / 条码 / 规格 模糊搜索
     pub q: Option<String>,
+    /// 可选分页参数
+    #[serde(flatten)]
+    pub page: crate::routes::PageQuery,
 }
 
 #[derive(Debug, Deserialize)]
@@ -110,29 +114,45 @@ async fn check_barcodes_unique(state: &AppState, list: &[(String, i64)], exclude
     Ok(())
 }
 
-async fn insert_barcodes(state: &AppState, product_id: i64, list: &[(String, i64)]) -> AppResult<()> {
+/// 条码插入（须在事务连接上执行）；并发下唯一键冲突(1062)映射为 400 友好提示
+async fn insert_barcodes(
+    tx: &mut sqlx::Transaction<'_, sqlx::MySql>,
+    product_id: i64,
+    list: &[(String, i64)],
+) -> AppResult<()> {
     for (b, ip) in list {
-        sqlx::query("INSERT INTO product_barcodes (product_id, barcode, is_primary) VALUES (?, ?, ?)")
+        let res = sqlx::query("INSERT INTO product_barcodes (product_id, barcode, is_primary) VALUES (?, ?, ?)")
             .bind(product_id)
             .bind(b)
             .bind(ip)
-            .execute(&state.db)
-            .await?;
+            .execute(&mut **tx)
+            .await;
+        if let Err(e) = res {
+            if is_duplicate_key(&e) {
+                return Err(AppError::BadRequest(format!("条码「{b}」已被其他商品使用")));
+            }
+            return Err(e.into());
+        }
     }
     Ok(())
 }
 
-/// GET /api/products —— 商品列表（分类过滤 + 搜索）
+/// 判断是否为 MySQL 唯一键冲突（错误码 1062）——复用 routes::is_duplicate_key
+fn is_duplicate_key(e: &sqlx::Error) -> bool {
+    crate::routes::is_duplicate_key(e)
+}
+
+/// GET /api/products —— 商品列表（分类过滤 + 搜索；page/page_size 可选分页）
 async fn list(
     auth: AuthUser,
     State(state): State<AppState>,
     Query(qry): Query<ListQuery>,
-) -> AppResult<Json<Vec<Product>>> {
+) -> AppResult<Json<Value>> {
     require_perm(&auth, &state.db, "menu:maintenance").await?;
 
-    let mut sql = format!("{SELECT_ALL} WHERE 1 = 1");
+    let mut base = format!("{SELECT_ALL} WHERE 1 = 1");
     if qry.category_id.is_some() {
-        sql.push_str(" AND p.category_id = ?");
+        base.push_str(" AND p.category_id = ?");
     }
     let qtext = qry
         .q
@@ -141,20 +161,43 @@ async fn list(
         .filter(|s| !s.is_empty())
         .map(str::to_string);
     if qtext.is_some() {
-        sql.push_str(" AND (p.name LIKE ? OR p.spec LIKE ? OR EXISTS (SELECT 1 FROM product_barcodes pb WHERE pb.product_id = p.id AND pb.barcode LIKE ?))");
+        base.push_str(" AND (p.name LIKE ? OR p.spec LIKE ? OR EXISTS (SELECT 1 FROM product_barcodes pb WHERE pb.product_id = p.id AND pb.barcode LIKE ?))");
     }
-    sql.push_str(" ORDER BY p.id");
 
-    let mut q = sqlx::query_as::<_, Product>(&sql);
-    if let Some(cid) = qry.category_id {
-        q = q.bind(cid);
+    // 给查询按过滤器追加绑定参数（count / 列表查询共用）
+    macro_rules! bind_filters {
+        ($q:expr) => {{
+            let mut q = $q;
+            if let Some(cid) = qry.category_id {
+                q = q.bind(cid);
+            }
+            if let Some(t) = &qtext {
+                let like = format!("%{t}%");
+                q = q.bind(like.clone()).bind(like.clone()).bind(like);
+            }
+            q
+        }};
     }
-    if let Some(t) = qtext {
-        let like = format!("%{t}%");
-        q = q.bind(like.clone()).bind(like.clone()).bind(like);
+
+    // 分页：传 page_size 时返回 {items,total,page,page_size}
+    if let Some((page, page_size)) = qry.page.resolve() {
+        let count_sql = format!("SELECT COUNT(*) FROM ({base}) AS t");
+        let (total,): (i64,) = bind_filters!(sqlx::query_as::<_, (i64,)>(&count_sql))
+            .fetch_one(&state.db)
+            .await?;
+        let page_sql = format!("{base} ORDER BY p.id LIMIT ? OFFSET ?");
+        let items = bind_filters!(sqlx::query_as::<_, Product>(&page_sql))
+            .bind(page_size)
+            .bind((page - 1) * page_size)
+            .fetch_all(&state.db)
+            .await?;
+        return Ok(Json(json!({ "items": items, "total": total, "page": page, "page_size": page_size })));
     }
-    let rows = q.fetch_all(&state.db).await?;
-    Ok(Json(rows))
+    let all_sql = format!("{base} ORDER BY p.id");
+    let rows = bind_filters!(sqlx::query_as::<_, Product>(&all_sql))
+        .fetch_all(&state.db)
+        .await?;
+    Ok(Json(json!(rows)))
 }
 
 /// POST /api/products —— 新增商品（计重 / 计数按权限点分别校验）
@@ -228,28 +271,38 @@ async fn create(
     let bc_list = normalize_barcodes(p.barcode.clone(), p.barcodes.clone())?;
     check_barcodes_unique(&state, &bc_list, 0).await?;
 
-    // 商品编码：SP + 10 位序号，逐步递增
-    let (max_n,): (Option<i64>,) =
-        sqlx::query_as("SELECT MAX(CAST(SUBSTRING(code, 3) AS UNSIGNED)) FROM products WHERE code LIKE 'SP%'")
-            .fetch_one(&state.db)
-            .await?;
-    let code = format!("SP{:010}", max_n.unwrap_or(0) + 1);
+    // 商品编码：SP + 10 位序号，经 product_code_seq 行锁原子取号（避免并发下 MAX+1 重复）
+    let mut conn = state.db.acquire().await?;
+    sqlx::query("UPDATE product_code_seq SET n = LAST_INSERT_ID(n + 1) WHERE id = 1")
+        .execute(&mut *conn)
+        .await?;
+    let (n,): (i64,) = sqlx::query_as("SELECT CAST(LAST_INSERT_ID() AS SIGNED)")
+        .fetch_one(&mut *conn)
+        .await?;
+    drop(conn);
+    let code = format!("SP{:010}", n);
 
-    let id = sqlx::query(
-        "INSERT INTO products (code, name, category_id, product_type, unit, spec, created_by, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-    )
-    .bind(&code)
-    .bind(&name)
-    .bind(p.category_id)
-    .bind(ty)
-    .bind(&unit)
-    .bind(&spec)
-    .bind(&auth.username)
-    .bind(&auth.username)
-    .execute(&state.db)
-    .await?
-    .last_insert_id() as i64;
-    insert_barcodes(&state, id, &bc_list).await?;
+    let id = {
+        // 商品与条码在同一事务写入，避免半截数据；条码唯一键冲突映射为 400
+        let mut tx = state.db.begin().await?;
+        let id = sqlx::query(
+            "INSERT INTO products (code, name, category_id, product_type, unit, spec, created_by, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(&code)
+        .bind(&name)
+        .bind(p.category_id)
+        .bind(ty)
+        .bind(&unit)
+        .bind(&spec)
+        .bind(&auth.username)
+        .bind(&auth.username)
+        .execute(&mut *tx)
+        .await?
+        .last_insert_id() as i64;
+        insert_barcodes(&mut tx, id, &bc_list).await?;
+        tx.commit().await?;
+        id
+    };
 
     let row = sqlx::query_as::<_, Product>(&format!("{SELECT_ALL} WHERE p.id = ?"))
         .bind(id)
@@ -357,22 +410,27 @@ async fn update(
 
     let bc_list = normalize_barcodes(p.barcode.clone(), p.barcodes.clone())?;
     check_barcodes_unique(&state, &bc_list, id).await?;
-    sqlx::query(
-        "UPDATE products SET name = ?, category_id = ?, unit = ?, spec = ?, updated_by = ? WHERE id = ?",
-    )
-    .bind(&name)
-    .bind(p.category_id)
-    .bind(&unit)
-    .bind(&spec)
-    .bind(&auth.username)
-    .bind(id)
-    .execute(&state.db)
-    .await?;
-    sqlx::query("DELETE FROM product_barcodes WHERE product_id = ?")
+    // 商品更新与条码重写在同一事务，避免半截数据；条码唯一键冲突映射为 400
+    {
+        let mut tx = state.db.begin().await?;
+        sqlx::query(
+            "UPDATE products SET name = ?, category_id = ?, unit = ?, spec = ?, updated_by = ? WHERE id = ?",
+        )
+        .bind(&name)
+        .bind(p.category_id)
+        .bind(&unit)
+        .bind(&spec)
+        .bind(&auth.username)
         .bind(id)
-        .execute(&state.db)
+        .execute(&mut *tx)
         .await?;
-    insert_barcodes(&state, id, &bc_list).await?;
+        sqlx::query("DELETE FROM product_barcodes WHERE product_id = ?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        insert_barcodes(&mut tx, id, &bc_list).await?;
+        tx.commit().await?;
+    }
 
     let row = sqlx::query_as::<_, Product>(&format!("{SELECT_ALL} WHERE p.id = ?"))
         .bind(id)

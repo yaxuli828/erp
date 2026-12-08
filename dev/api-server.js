@@ -27,10 +27,10 @@ const pool = mysql.createPool({
 // ---------- JWT（HS256，与 Rust jsonwebtoken 默认头一致） ----------
 const b64url = (buf) => Buffer.from(buf).toString('base64url');
 
-function issueToken(id, username, role) {
+function issueToken(id, username, role, tv = 0) {
 	const exp = Math.floor(Date.now() / 1000) + 24 * 3600;
 	const head = b64url(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
-	const body = b64url(JSON.stringify({ sub: id, username, role, exp }));
+	const body = b64url(JSON.stringify({ sub: id, username, role, exp, tv }));
 	const sig = crypto.createHmac('sha256', JWT_SECRET).update(`${head}.${body}`).digest('base64url');
 	return `${head}.${body}.${sig}`;
 }
@@ -47,6 +47,35 @@ function decodeToken(token) {
 	} catch {
 		return null;
 	}
+}
+
+// ---------- 登录限速（内存版）：窗口内失败过多则暂时拒绝（与 Rust 后端一致） ----------
+const LOGIN_MAX_FAILS = 10;
+const LOGIN_FAIL_WINDOW_MS = 15 * 60 * 1000;
+const loginFails = new Map(); // username -> { n, first }
+
+function loginBlocked(username) {
+	const e = loginFails.get(username);
+	if (!e) return false;
+	if (Date.now() - e.first > LOGIN_FAIL_WINDOW_MS) {
+		loginFails.delete(username);
+		return false;
+	}
+	return e.n >= LOGIN_MAX_FAILS;
+}
+
+function loginRecordFail(username) {
+	const now = Date.now();
+	const e = loginFails.get(username);
+	if (!e || now - e.first > LOGIN_FAIL_WINDOW_MS) {
+		loginFails.set(username, { n: 1, first: now });
+	} else {
+		e.n += 1;
+	}
+}
+
+function loginClear(username) {
+	loginFails.delete(username);
 }
 
 // ---------- HTTP 工具 ----------
@@ -80,6 +109,17 @@ function readBody(req) {
 			}
 		});
 	});
+}
+
+// ---------- 列表分页（与 Rust 后端语义一致） ----------
+const MAX_PAGE_SIZE = 500;
+
+// 传 page_size 时返回分页；未传时返回 null（保持全量数组旧行为）
+function parsePaging(url) {
+	const ps = Number(url.searchParams.get('page_size') || 0);
+	if (!(ps > 0)) return null;
+	const page = Math.max(1, Number(url.searchParams.get('page') || 1));
+	return { page, page_size: Math.min(ps, MAX_PAGE_SIZE) };
 }
 
 // ---------- 权限 ----------
@@ -120,10 +160,18 @@ async function getAuth(req) {
 	const token = header.startsWith('Bearer ') ? header.slice(7) : null;
 	const claims = token ? decodeToken(token) : null;
 	if (!claims) throw new ApiError(401, '登录已过期或令牌无效，请重新登录');
-	return { id: claims.sub, username: claims.username, is_admin: claims.role === 'admin' };
+	return { id: claims.sub, username: claims.username, is_admin: claims.role === 'admin', tv: claims.tv ?? 0 };
+}
+
+// 登录态校验：token 的 tv 必须与 users.token_version 一致（改过密码即失效）
+async function checkTokenVersion(auth) {
+	const [rows] = await pool.query('SELECT token_version FROM users WHERE id = ?', [auth.id]);
+	if (!rows.length) throw new ApiError(401, '用户不存在或已被删除');
+	if (rows[0].token_version !== auth.tv) throw new ApiError(401, '登录状态已失效，请重新登录');
 }
 
 async function requirePerm(auth, code) {
+	await checkTokenVersion(auth);
 	if (auth.is_admin) return;
 	const info = await loadUserInfo(auth.id);
 	if (!info.permissions.includes(code)) throw new ApiError(403, `缺少权限：${code}`);
@@ -132,6 +180,15 @@ async function requirePerm(auth, code) {
 async function userRoleCodes(userId) {
 	const [rows] = await pool.query('SELECT r.code FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = ?', [userId]);
 	return rows.map((r) => r.code);
+}
+
+// 写入审计日志；失败只告警，不影响主流程
+async function audit(actor, action, target, detail) {
+	try {
+		await pool.query('INSERT INTO audit_logs (actor, action, target, detail) VALUES (?, ?, ?, ?)', [actor, action, target || '', detail || '']);
+	} catch (e) {
+		console.warn('[audit] 写入失败:', e.message);
+	}
 }
 
 // ---------- 路由 ----------
@@ -158,16 +215,27 @@ async function handle(req, res, url, body) {
 		);
 		const [roles] = await pool.query("SELECT id FROM roles WHERE code = 'admin'");
 		if (roles[0]) await pool.query('INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)', [r.insertId, roles[0].id]);
-		return send(res, 200, { token: issueToken(r.insertId, username, 'admin'), expires_in: 86400 });
+		// 与 Rust 后端一致：返回 token + user 对象
+		const user = await loadUserInfo(r.insertId);
+		return send(res, 200, { token: issueToken(r.insertId, username, 'admin', 0), user, expires_in: 86400 });
 	}
 	if (p === '/api/auth/login' && m === 'POST') {
-		const [rows] = await pool.query('SELECT id, username, password_hash, role FROM users WHERE username = ?', [body.username]);
+		const uname = String(body.username ?? '');
+		if (loginBlocked(uname)) throw new ApiError(429, '登录失败次数过多，请 15 分钟后再试');
+		const [rows] = await pool.query('SELECT id, username, password_hash, role, token_version FROM users WHERE username = ?', [uname]);
 		const user = rows[0];
-		if (!user || !bcrypt.compareSync(body.password || '', user.password_hash)) throw new ApiError(401, '用户名或密码错误');
-		return send(res, 200, { token: issueToken(user.id, user.username, user.role), expires_in: 86400 });
+		if (!user || !bcrypt.compareSync(body.password || '', user.password_hash)) {
+			loginRecordFail(uname);
+			throw new ApiError(401, '用户名或密码错误');
+		}
+		loginClear(uname);
+		// 与 Rust 后端一致：返回 token + user 对象
+		const info = await loadUserInfo(user.id);
+		return send(res, 200, { token: issueToken(user.id, user.username, user.role, user.token_version), user: info, expires_in: 86400 });
 	}
 	if (p === '/api/auth/me') {
 		const auth = await getAuth(req);
+		await checkTokenVersion(auth);
 		return send(res, 200, await loadUserInfo(auth.id));
 	}
 
@@ -175,21 +243,52 @@ async function handle(req, res, url, body) {
 	if (p === '/api/units' && m === 'GET') {
 		const auth = await getAuth(req);
 		await requirePerm(auth, 'menu:units');
-		const [rows] = await pool.query('SELECT * FROM units ORDER BY id');
+		// 与 Rust 后端一致：数据范围 all/own/none + ?type= 筛选
+		const info = auth.is_admin ? null : await loadUserInfo(auth.id);
+		const perms = info ? info.permissions : [];
+		const scope = auth.is_admin || perms.includes('data:units:all') ? 'all'
+			: perms.includes('data:units:own') ? 'own' : 'none';
+		if (scope === 'none') return send(res, 200, []);
+		let sql = 'SELECT * FROM units WHERE 1 = 1';
+		const args = [];
+		const type = String(url.searchParams.get('type') || '').trim();
+		if (type) {
+			sql += ' AND unit_type = ?';
+			args.push(type);
+		}
+		if (scope === 'own') {
+			sql += ' AND created_by = ?';
+			args.push(auth.username);
+		}
+		const paging = parsePaging(url);
+		if (paging) {
+			const [[{ n }]] = await pool.query(`SELECT COUNT(*) AS n FROM (${sql}) AS t`, args);
+			const [rows] = await pool.query(`${sql} ORDER BY id LIMIT ? OFFSET ?`, [...args, paging.page_size, (paging.page - 1) * paging.page_size]);
+			return send(res, 200, { items: rows, total: n, ...paging });
+		}
+		const [rows] = await pool.query(`${sql} ORDER BY id`, args);
 		return send(res, 200, rows);
 	}
 	if (p === '/api/units' && m === 'POST') {
 		const auth = await getAuth(req);
 		await requirePerm(auth, 'btn:units:create');
-		const { name, unit_type, alias } = body;
+		// 与 Rust 后端一致：仅可新增计数单位（计重单位系统内置）
+		if (body.unit_type && body.unit_type !== 'count') throw new ApiError(400, '计重单位由系统内置，不可新增');
+		const { name, alias } = body;
 		const uname = String(name ?? '').trim();
 		if (!uname) throw new ApiError(400, '名称不能为空');
 		const [dup] = await pool.query('SELECT id FROM units WHERE name = ?', [uname]);
 		if (dup.length) throw new ApiError(400, `单位「${uname}」已经有了，换个名字吧`);
-		await pool.query(
-			"INSERT INTO units (name, unit_type, base_rate, source, alias, created_by, updated_by) VALUES (?, ?, ?, 'custom', ?, ?, ?)",
-			[uname, unit_type || 'count', unit_type === 'weight' ? body.base_rate ?? null : null, alias || '', auth.username, auth.username]
-		);
+		try {
+			await pool.query(
+				"INSERT INTO units (name, unit_type, source, alias, created_by, updated_by) VALUES (?, 'count', 'custom', ?, ?, ?)",
+				[uname, alias || '', auth.username, auth.username]
+			);
+		} catch (e) {
+			// 并发下唯一键冲突兜底为 400
+			if (e.code === 'ER_DUP_ENTRY') throw new ApiError(400, `单位「${uname}」已经有了，换个名字吧`);
+			throw e;
+		}
 		const [rows] = await pool.query('SELECT * FROM units WHERE name = ?', [uname]);
 		return send(res, 200, rows[0]);
 	}
@@ -199,27 +298,48 @@ async function handle(req, res, url, body) {
 		const items = body.items || [];
 		let created = 0;
 		const failed = [];
-		for (let i = 0; i < items.length; i++) {
-			const it = items[i];
-			const [dup] = await pool.query('SELECT id FROM units WHERE name = ?', [it.name]);
-			if (dup.length) {
-				failed.push({ row: i + 2, cols: [it.name, it.alias || ''], reason: `「${it.name}」已存在` });
-				continue;
+		// 整体事务：任一行 SQL 出错则全部回滚，避免半截导入
+		const conn = await pool.getConnection();
+		try {
+			await conn.beginTransaction();
+			for (let i = 0; i < items.length; i++) {
+				const it = items[i];
+				const [dup] = await conn.query('SELECT id FROM units WHERE name = ?', [it.name]);
+				if (dup.length) {
+					failed.push({ row: i + 1, cols: [it.name, it.alias || ''], reason: `「${it.name}」已存在` });
+					continue;
+				}
+				await conn.query(
+					"INSERT INTO units (name, unit_type, source, alias, created_by, updated_by) VALUES (?, 'count', 'custom', ?, ?, ?)",
+					[it.name, it.alias || '', auth.username, auth.username]
+				);
+				created++;
 			}
-			await pool.query(
-				"INSERT INTO units (name, unit_type, source, alias, created_by, updated_by) VALUES (?, 'count', 'custom', ?, ?, ?)",
-				[it.name, it.alias || '', auth.username, auth.username]
-			);
-			created++;
+			await conn.commit();
+		} catch (e) {
+			await conn.rollback();
+			throw e;
+		} finally {
+			conn.release();
 		}
 		return send(res, 200, { total: items.length, created, failed });
 	}
 	if (p === '/api/units/convert') {
-		const [from] = await pool.query('SELECT base_rate FROM units WHERE name = ?', [url.searchParams.get('from')]);
-		const [to] = await pool.query('SELECT base_rate FROM units WHERE name = ?', [url.searchParams.get('to')]);
-		if (!from.length || !to.length || from[0].base_rate == null || to[0].base_rate == null) throw new ApiError(400, '换算单位需为计重单位');
-		const qty = Number(url.searchParams.get('qty') || 0);
-		return send(res, 200, { result: (qty * from[0].base_rate) / to[0].base_rate });
+		// 与 Rust 后端一致：校验登录态（改过密码的旧令牌不得再调用）
+		const auth = await getAuth(req);
+		await checkTokenVersion(auth);
+		const fromName = url.searchParams.get('from');
+		const toName = url.searchParams.get('to');
+		const [from] = await pool.query('SELECT base_rate FROM units WHERE name = ?', [fromName]);
+		const [to] = await pool.query('SELECT base_rate FROM units WHERE name = ?', [toName]);
+		if (!from.length) throw new ApiError(404, `单位 ${fromName} 不存在`);
+		if (!to.length) throw new ApiError(404, `单位 ${toName} 不存在`);
+		if (from[0].base_rate == null || to[0].base_rate == null) throw new ApiError(400, '仅计重单位之间可以转换');
+		// 与 Rust 后端一致：qty 缺省 1，结果四舍五入 6 位小数
+		const qtyRaw = url.searchParams.get('qty');
+		const qty = qtyRaw === null || qtyRaw === '' ? 1 : Number(qtyRaw);
+		const result = Math.round(((qty * from[0].base_rate) / to[0].base_rate) * 1e6) / 1e6;
+		return send(res, 200, { from: fromName, to: toName, qty, result });
 	}
 	let mm = p.match(/^\/api\/units\/(\d+)$/);
 	if (mm) {
@@ -256,6 +376,12 @@ async function handle(req, res, url, body) {
 	if (p === '/api/categories' && m === 'GET') {
 		const auth = await getAuth(req);
 		await requirePerm(auth, 'menu:categories');
+		const paging = parsePaging(url);
+		if (paging) {
+			const [[{ n }]] = await pool.query(`SELECT COUNT(*) AS n FROM (${CAT_SELECT}) AS t`);
+			const [rows] = await pool.query(`${CAT_SELECT} ORDER BY c.level, c.id LIMIT ? OFFSET ?`, [paging.page_size, (paging.page - 1) * paging.page_size]);
+			return send(res, 200, { items: rows, total: n, ...paging });
+		}
 		const [rows] = await pool.query(`${CAT_SELECT} ORDER BY c.level, c.id`);
 		return send(res, 200, rows);
 	}
@@ -290,48 +416,59 @@ async function handle(req, res, url, body) {
 		let created = 0;
 		const failed = [];
 		const seen = new Set();
-		for (let i = 0; i < items.length; i++) {
-			const it = items[i];
-			const name = String(it.name ?? '').trim();
-			const parent = String(it.parent ?? it.parent_name ?? '').trim();
-			const cols = [name, parent];
-			if (!name) {
-				failed.push({ row: i + 1, cols, reason: '名称（必填）未填写' });
-				continue;
-			}
-			let parent_id = null;
-			let level = 1;
-			if (parent) {
-				const v = by_name.get(parent) || [];
-				if (!v.length) {
-					failed.push({ row: i + 1, cols, reason: `上级分类「${parent}」不存在` });
+		// 整体事务：任一行 SQL 出错则全部回滚，避免半截导入
+		const conn = await pool.getConnection();
+		try {
+			await conn.beginTransaction();
+			for (let i = 0; i < items.length; i++) {
+				const it = items[i];
+				const name = String(it.name ?? '').trim();
+				const parent = String(it.parent ?? it.parent_name ?? '').trim();
+				const cols = [name, parent];
+				if (!name) {
+					failed.push({ row: i + 1, cols, reason: '名称（必填）未填写' });
 					continue;
 				}
-				if (v.length > 1) {
-					failed.push({ row: i + 1, cols, reason: `上级分类「${parent}」名称不唯一` });
+				let parent_id = null;
+				let level = 1;
+				if (parent) {
+					const v = by_name.get(parent) || [];
+					if (!v.length) {
+						failed.push({ row: i + 1, cols, reason: `上级分类「${parent}」不存在` });
+						continue;
+					}
+					if (v.length > 1) {
+						failed.push({ row: i + 1, cols, reason: `上级分类「${parent}」名称不唯一` });
+						continue;
+					}
+					if (v[0].level >= 3) {
+						failed.push({ row: i + 1, cols, reason: '最多支持三级分类' });
+						continue;
+					}
+					parent_id = v[0].id;
+					level = v[0].level + 1;
+				}
+				const key = name + '|' + parent_id;
+				if (seen.has(key)) {
+					failed.push({ row: i + 1, cols, reason: '文件内同级名称重复' });
 					continue;
 				}
-				if (v[0].level >= 3) {
-					failed.push({ row: i + 1, cols, reason: '最多支持三级分类' });
+				seen.add(key);
+				if (all.some((r) => r.name === name && r.parent_id === parent_id)) {
+					failed.push({ row: i + 1, cols, reason: '同级下已存在同名分类' });
 					continue;
 				}
-				parent_id = v[0].id;
-				level = v[0].level + 1;
+				const [r] = await conn.query('INSERT INTO categories (name, level, parent_id, created_by, updated_by) VALUES (?, ?, ?, ?, ?)', [name, level, parent_id, auth.username, auth.username]);
+				if (!by_name.has(name)) by_name.set(name, []);
+				by_name.get(name).push({ id: r.insertId, name, level, parent_id });
+				created++;
 			}
-			const key = name + '|' + parent_id;
-			if (seen.has(key)) {
-				failed.push({ row: i + 1, cols, reason: '文件内同级名称重复' });
-				continue;
-			}
-			seen.add(key);
-			if (all.some((r) => r.name === name && r.parent_id === parent_id)) {
-				failed.push({ row: i + 1, cols, reason: '同级下已存在同名分类' });
-				continue;
-			}
-			const [r] = await pool.query('INSERT INTO categories (name, level, parent_id, created_by, updated_by) VALUES (?, ?, ?, ?, ?)', [name, level, parent_id, auth.username, auth.username]);
-			if (!by_name.has(name)) by_name.set(name, []);
-			by_name.get(name).push({ id: r.insertId, name, level, parent_id });
-			created++;
+			await conn.commit();
+		} catch (e) {
+			await conn.rollback();
+			throw e;
+		} finally {
+			conn.release();
 		}
 		return send(res, 200, { total: items.length, created, failed });
 	}
@@ -354,6 +491,9 @@ async function handle(req, res, url, body) {
 			await requirePerm(auth, 'btn:categories:delete');
 			const [kids] = await pool.query('SELECT id FROM categories WHERE parent_id = ?', [id]);
 			if (kids.length) throw new ApiError(400, '存在子分类，不可删除');
+			// 与 Rust 后端一致：分类被商品引用时禁止删除
+			const [used] = await pool.query('SELECT id FROM products WHERE category_id = ? LIMIT 1', [id]);
+			if (used.length) throw new ApiError(400, '该分类下还有商品，不可删除');
 			await pool.query('DELETE FROM categories WHERE id = ?', [id]);
 			return send(res, 204);
 		}
@@ -412,6 +552,12 @@ async function handle(req, res, url, body) {
 			args.push(`%${q}%`, `%${q}%`, `%${q}%`);
 		}
 		sql += ' ORDER BY p.id';
+		const paging = parsePaging(url);
+		if (paging) {
+			const [cnt] = await pool.query(`SELECT COUNT(*) AS n FROM (${sql}) AS t`, args);
+			const [rows] = await pool.query(`${sql} LIMIT ? OFFSET ?`, [...args, paging.page_size, (paging.page - 1) * paging.page_size]);
+			return send(res, 200, { items: rows, total: cnt[0].n, ...paging });
+		}
 		const [rows] = await pool.query(sql, args);
 		return send(res, 200, rows);
 	}
@@ -439,24 +585,48 @@ async function handle(req, res, url, body) {
 				throw new ApiError(400, `单位「${unit}」是${u[0].unit_type === 'weight' ? '计重' : '计数'}单位，与商品类型不匹配`);
 			}
 		}
-		// 商品编码：SP + 10 位序号，逐步递增
-		const [mx] = await pool.query(
-			"SELECT MAX(CAST(SUBSTRING(code, 3) AS UNSIGNED)) AS n FROM products WHERE code LIKE 'SP%'"
-		);
-		const code = 'SP' + String((mx[0].n || 0) + 1).padStart(10, '0');
+		// 商品编码：SP + 10 位序号，经 product_code_seq 行锁原子取号（避免并发下 MAX+1 重复）
+		// LAST_INSERT_ID() 是连接级状态，取号必须用同一连接
+		const seqConn = await pool.getConnection();
+		let code;
+		try {
+			await seqConn.query('UPDATE product_code_seq SET n = LAST_INSERT_ID(n + 1) WHERE id = 1');
+			const [[{ n }]] = await seqConn.query('SELECT LAST_INSERT_ID() AS n');
+			code = 'SP' + String(n).padStart(10, '0');
+		} finally {
+			seqConn.release();
+		}
 		const bcList = normalizeBarcodes(body.barcode, body.barcodes);
 		await checkBarcodesUnique(bcList, 0);
-		const [ins] = await pool.query(
-			'INSERT INTO products (code, name, category_id, product_type, unit, spec, created_by, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-			[code, name, cid, type, unit, String(body.spec ?? '').trim(), auth.username, auth.username]
-		);
-		for (const it of bcList) {
-			await pool.query(
-				'INSERT INTO product_barcodes (product_id, barcode, is_primary) VALUES (?, ?, ?)',
-				[ins.insertId, it.barcode, it.is_primary]
+		// 与 Rust 后端一致：商品与条码在同一事务写入；条码唯一键冲突(ER_DUP_ENTRY)映射为 400
+		const conn = await pool.getConnection();
+		let insertId;
+		try {
+			await conn.beginTransaction();
+			const [ins] = await conn.query(
+				'INSERT INTO products (code, name, category_id, product_type, unit, spec, created_by, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+				[code, name, cid, type, unit, String(body.spec ?? '').trim(), auth.username, auth.username]
 			);
+			insertId = ins.insertId;
+			for (const it of bcList) {
+				try {
+					await conn.query(
+						'INSERT INTO product_barcodes (product_id, barcode, is_primary) VALUES (?, ?, ?)',
+						[insertId, it.barcode, it.is_primary]
+					);
+				} catch (e) {
+					if (e.code === 'ER_DUP_ENTRY') throw new ApiError(400, `条码「${it.barcode}」已被其他商品使用`);
+					throw e;
+				}
+			}
+			await conn.commit();
+		} catch (e) {
+			await conn.rollback();
+			throw e;
+		} finally {
+			conn.release();
 		}
-		const [rows] = await pool.query(PROD_SELECT + ' WHERE p.id = ?', [ins.insertId]);
+		const [rows] = await pool.query(PROD_SELECT + ' WHERE p.id = ?', [insertId]);
 		return send(res, 200, rows[0]);
 	}
 	mm = p.match(/^\/api\/products\/(\d+)$/);
@@ -497,16 +667,32 @@ async function handle(req, res, url, body) {
 			}
 			const bcList = normalizeBarcodes(body.barcode, body.barcodes);
 			await checkBarcodesUnique(bcList, id);
-			await pool.query(
-				'UPDATE products SET name = ?, category_id = ?, unit = ?, spec = ?, updated_by = ? WHERE id = ?',
-				[name, cid, unit, String(body.spec ?? '').trim(), auth.username, id]
-			);
-			await pool.query('DELETE FROM product_barcodes WHERE product_id = ?', [id]);
-			for (const it of bcList) {
-				await pool.query(
-					'INSERT INTO product_barcodes (product_id, barcode, is_primary) VALUES (?, ?, ?)',
-					[id, it.barcode, it.is_primary]
+			// 与 Rust 后端一致：商品更新与条码重写在同一事务；条码唯一键冲突映射为 400
+			const conn = await pool.getConnection();
+			try {
+				await conn.beginTransaction();
+				await conn.query(
+					'UPDATE products SET name = ?, category_id = ?, unit = ?, spec = ?, updated_by = ? WHERE id = ?',
+					[name, cid, unit, String(body.spec ?? '').trim(), auth.username, id]
 				);
+				await conn.query('DELETE FROM product_barcodes WHERE product_id = ?', [id]);
+				for (const it of bcList) {
+					try {
+						await conn.query(
+							'INSERT INTO product_barcodes (product_id, barcode, is_primary) VALUES (?, ?, ?)',
+							[id, it.barcode, it.is_primary]
+						);
+					} catch (e) {
+						if (e.code === 'ER_DUP_ENTRY') throw new ApiError(400, `条码「${it.barcode}」已被其他商品使用`);
+						throw e;
+					}
+				}
+				await conn.commit();
+			} catch (e) {
+				await conn.rollback();
+				throw e;
+			} finally {
+				conn.release();
 			}
 			const [out] = await pool.query(PROD_SELECT + ' WHERE p.id = ?', [id]);
 			return send(res, 200, out[0]);
@@ -525,18 +711,26 @@ async function handle(req, res, url, body) {
 	if (p === '/api/users' && m === 'GET') {
 		const auth = await getAuth(req);
 		await requirePerm(auth, 'menu:permission');
-		const [rows] = await pool.query(
-			`SELECT id, username, display_name, role, created_by, updated_by,
+		const USER_SELECT = `SELECT id, username, display_name, role, created_by, updated_by,
 			 DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:%s') AS created_at,
 			 DATE_FORMAT(updated_at, '%Y-%m-%d %H:%i:%s') AS updated_at
-			 FROM users ORDER BY id`
-		);
+			 FROM users`;
+		const paging = parsePaging(url);
+		let rows;
+		if (paging) {
+			const [[{ n }]] = await pool.query(`SELECT COUNT(*) AS n FROM (${USER_SELECT}) AS t`);
+			[rows] = await pool.query(`${USER_SELECT} ORDER BY id LIMIT ? OFFSET ?`, [paging.page_size, (paging.page - 1) * paging.page_size]);
+			for (const r of rows) r.roles = await userRoleCodes(r.id);
+			return send(res, 200, { items: rows, total: n, ...paging });
+		}
+		[rows] = await pool.query(`${USER_SELECT} ORDER BY id`);
 		for (const r of rows) r.roles = await userRoleCodes(r.id);
 		return send(res, 200, rows);
 	}
 	// 与 Rust 后端一致：角色用 role_ids；导入场景兼容 roles(码数组)/role(码字符串)
-	async function createUser(it) {
-		const hash = bcrypt.hashSync(it.password || '123456', 10);
+	// db 参数用于在导入事务中复用同一连接（必须是连接池或连接对象，勿传其他值）
+	async function createUser(it, db = pool) {
+		const hash = bcrypt.hashSync(String(it.password || ''), 10);
 		let legacy = 'operator';
 		const ids = [];
 		const push = (code) => {
@@ -544,7 +738,7 @@ async function handle(req, res, url, body) {
 		};
 		if (Array.isArray(it.role_ids)) {
 			for (const rid of it.role_ids) {
-				const [rr] = await pool.query('SELECT id, code FROM roles WHERE id = ?', [rid]);
+				const [rr] = await db.query('SELECT id, code FROM roles WHERE id = ?', [rid]);
 				if (!rr[0]) throw new ApiError(400, `角色 ${rid} 不存在`);
 				ids.push(rr[0].id);
 				push(rr[0].code);
@@ -552,43 +746,66 @@ async function handle(req, res, url, body) {
 		} else {
 			const codes = Array.isArray(it.roles) ? it.roles : typeof it.role === 'string' && it.role.trim() ? [it.role.trim()] : [];
 			for (const code of codes) {
-				const [rr] = await pool.query('SELECT id, code FROM roles WHERE code = ?', [code]);
+				const [rr] = await db.query('SELECT id, code FROM roles WHERE code = ?', [code]);
 				if (rr[0]) {
 					ids.push(rr[0].id);
 					push(rr[0].code);
 				}
 			}
 		}
-		const [r] = await pool.query('INSERT INTO users (username, password_hash, display_name, role) VALUES (?, ?, ?, ?)', [it.username, hash, it.display_name || it.username, legacy]);
-		for (const id of ids) await pool.query('INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)', [r.insertId, id]);
+		const [r] = await db.query('INSERT INTO users (username, password_hash, display_name, role) VALUES (?, ?, ?, ?)', [it.username, hash, it.display_name || it.username, legacy]);
+		for (const id of ids) await db.query('INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)', [r.insertId, id]);
 		return r.insertId;
 	}
 	if (p === '/api/users' && m === 'POST') {
 		const auth = await getAuth(req);
-		await requirePerm(auth, 'btn:users:create');
-		if (!body.username) throw new ApiError(400, '用户名不能为空');
-		if (!body.password) throw new ApiError(400, '密码不能为空');
+		await requirePerm(auth, 'btn:permission:create');
+		// 与 Rust 后端一致：用户名非空且密码至少 6 位
+		if (!String(body.username ?? '').trim() || String(body.password ?? '').length < 6) {
+			throw new ApiError(400, '用户名不能为空，密码至少 6 位');
+		}
 		const [dup] = await pool.query('SELECT id FROM users WHERE username = ?', [body.username]);
 		if (dup.length) throw new ApiError(400, `用户名「${body.username}」已经有了，换个名字吧`);
-		const id = await createUser(body, auth.username);
+		const id = await createUser(body);
 		return send(res, 200, { id, username: body.username });
 	}
 	if (p === '/api/users/import' && m === 'POST') {
 		const auth = await getAuth(req);
-		await requirePerm(auth, 'btn:users:import');
+		await requirePerm(auth, 'btn:permission:import');
 		const items = body.items || [];
 		let created = 0;
 		const failed = [];
-		for (let i = 0; i < items.length; i++) {
-			const it = items[i];
-			const [dup] = await pool.query('SELECT id FROM users WHERE username = ?', [it.username]);
-			if (dup.length) {
-				failed.push({ row: i + 2, cols: [it.username, it.password || '', it.display_name || '', (it.roles || []).join(',')], reason: `用户名「${it.username}」已存在` });
-				continue;
+		// 整体事务：任一行 SQL 出错则全部回滚，避免半截导入
+		const conn = await pool.getConnection();
+		try {
+			await conn.beginTransaction();
+			for (let i = 0; i < items.length; i++) {
+				const it = items[i];
+				// 与 Rust 后端一致：用户名必填、密码至少 6 位
+				if (!String(it.username ?? '').trim()) {
+					failed.push({ row: i + 1, cols: [it.username, it.password || '', it.display_name || '', (it.roles || []).join(',')], reason: '用户名（必填）未填写' });
+					continue;
+				}
+				if (String(it.password ?? '').length < 6) {
+					failed.push({ row: i + 1, cols: [it.username, it.password || '', it.display_name || '', (it.roles || []).join(',')], reason: '密码至少 6 位' });
+					continue;
+				}
+				const [dup] = await conn.query('SELECT id FROM users WHERE username = ?', [it.username]);
+				if (dup.length) {
+					failed.push({ row: i + 1, cols: [it.username, it.password || '', it.display_name || '', (it.roles || []).join(',')], reason: `用户名「${it.username}」已存在` });
+					continue;
+				}
+				await createUser(it, conn);
+				created++;
 			}
-			await createUser(it, auth.username);
-			created++;
+			await conn.commit();
+		} catch (e) {
+			await conn.rollback();
+			throw e;
+		} finally {
+			conn.release();
 		}
+		await audit(auth.username, 'user.import', '', `共 ${items.length} 行，成功 ${created} 行，失败 ${failed.length} 行`);
 		return send(res, 200, { total: items.length, created, failed });
 	}
 	mm = p.match(/^\/api\/users\/(\d+)$/);
@@ -596,7 +813,10 @@ async function handle(req, res, url, body) {
 		const id = Number(mm[1]);
 		const auth = await getAuth(req);
 		if (m === 'PUT') {
-			await requirePerm(auth, 'btn:users:update');
+			await requirePerm(auth, 'btn:permission:update');
+			const [tgt] = await pool.query('SELECT username FROM users WHERE id = ?', [id]);
+			if (!tgt.length) throw new ApiError(404, '用户不存在');
+			const tgtName = tgt[0].username;
 			// 与 Rust 后端一致：role_ids 重设角色，并同步 legacy role 列；禁止取消自己的管理员角色
 			if (Array.isArray(body.role_ids)) {
 				const codes = [];
@@ -611,7 +831,12 @@ async function handle(req, res, url, body) {
 				await pool.query('UPDATE users SET role = ? WHERE id = ?', [codes.includes('admin') ? 'admin' : 'operator', id]);
 			}
 			if (body.display_name !== undefined) await pool.query('UPDATE users SET display_name = ? WHERE id = ?', [body.display_name, id]);
-			if (body.password) await pool.query('UPDATE users SET password_hash = ? WHERE id = ?', [bcrypt.hashSync(body.password, 10), id]);
+			// token_version +1：该用户此前签发的所有 JWT 立即失效，需重新登录；密码至少 6 位（与 Rust 一致）
+			if (body.password) {
+				if (String(body.password).length < 6) throw new ApiError(400, '密码至少 6 位');
+				await pool.query('UPDATE users SET password_hash = ?, token_version = token_version + 1 WHERE id = ?', [bcrypt.hashSync(body.password, 10), id]);
+				await audit(auth.username, 'user.password', tgtName, '修改了用户密码，旧登录态已失效');
+			}
 			const [u] = await pool.query('SELECT id, username, display_name, role FROM users WHERE id = ?', [id]);
 			if (!u.length) throw new ApiError(404, '用户不存在');
 			const out = u[0];
@@ -619,28 +844,32 @@ async function handle(req, res, url, body) {
 			return send(res, 200, out);
 		}
 		if (m === 'DELETE') {
-			await requirePerm(auth, 'btn:users:delete');
+			await requirePerm(auth, 'btn:permission:delete');
 			if (id === auth.id) throw new ApiError(400, '不可删除当前登录用户');
+			const [tgt] = await pool.query('SELECT username FROM users WHERE id = ?', [id]);
 			await pool.query('DELETE FROM user_roles WHERE user_id = ?', [id]);
 			await pool.query('DELETE FROM users WHERE id = ?', [id]);
+			await audit(auth.username, 'user.delete', tgt.length ? tgt[0].username : '', `删除了用户 #${id}`);
 			return send(res, 204);
 		}
 	}
 
-	// ---- 角色 / 权限 ----
+	// ---- 角色 / 权限（权限码与 Rust 后端一致：menu:permission / btn:permission:*） ----
 	if (p === '/api/permissions') {
 		const auth = await getAuth(req);
+		await requirePerm(auth, 'menu:permission');
 		const [rows] = await pool.query('SELECT id, code, type, name, parent_code, sort_order FROM permissions ORDER BY sort_order, id');
 		return send(res, 200, rows);
 	}
 	if (p === '/api/roles' && m === 'GET') {
 		const auth = await getAuth(req);
+		await requirePerm(auth, 'menu:permission');
 		const [rows] = await pool.query('SELECT id, code, name, remark, is_system FROM roles ORDER BY id');
 		return send(res, 200, rows);
 	}
 	if (p === '/api/roles' && m === 'POST') {
 		const auth = await getAuth(req);
-		await requirePerm(auth, 'menu:permission:roles');
+		await requirePerm(auth, 'btn:permission:create');
 		const code = String(body.code ?? '').trim();
 		if (!code) throw new ApiError(400, '角色编码不能为空');
 		if (!body.name) throw new ApiError(400, '角色名称不能为空');
@@ -653,14 +882,23 @@ async function handle(req, res, url, body) {
 	if (mm) {
 		const id = Number(mm[1]);
 		const auth = await getAuth(req);
-		await requirePerm(auth, 'menu:permission:roles');
 		if (m === 'GET') {
-			const [rows] = await pool.query('SELECT p.code, rp.state FROM role_permissions rp JOIN permissions p ON p.id = rp.permission_id WHERE rp.role_id = ?', [id]);
+			await requirePerm(auth, 'menu:permission');
+			// 与 Rust 后端一致：全量权限的三态映射（未配置的为 none）
+			const [rows] = await pool.query(
+				'SELECT p.code, rp.state FROM permissions p LEFT JOIN role_permissions rp ON rp.permission_id = p.id AND rp.role_id = ? ORDER BY p.sort_order, p.id',
+				[id]
+			);
 			const states = {};
-			for (const r of rows) states[r.code] = r.state;
+			for (const r of rows) states[r.code] = r.state || 'none';
 			return send(res, 200, states);
 		}
 		if (m === 'PUT') {
+			await requirePerm(auth, 'btn:permission:update');
+			// 与 Rust 后端一致：admin 角色拥有全部权限，不可配置
+			const [rr] = await pool.query('SELECT code FROM roles WHERE id = ?', [id]);
+			if (!rr.length) throw new ApiError(404, '角色不存在');
+			if (rr[0].code === 'admin') throw new ApiError(403, 'admin 角色拥有全部权限，无需配置');
 			const states = body.states || {};
 			await pool.query('DELETE FROM role_permissions WHERE role_id = ?', [id]);
 			for (const [code, state] of Object.entries(states)) {
@@ -678,16 +916,18 @@ async function handle(req, res, url, body) {
 		const [rows] = await pool.query('SELECT is_system FROM roles WHERE id = ?', [id]);
 		if (!rows.length) throw new ApiError(404, '角色不存在');
 		if (m === 'PUT') {
-			await requirePerm(auth, 'menu:permission:roles');
+			await requirePerm(auth, 'btn:permission:update');
 			if (rows[0].is_system) throw new ApiError(400, '系统内置角色不可修改');
 			await pool.query('UPDATE roles SET name = ?, remark = ? WHERE id = ?', [body.name, body.remark || '', id]);
 			return send(res, 200, { id });
 		}
 		if (m === 'DELETE') {
-			await requirePerm(auth, 'menu:permission:roles');
+			await requirePerm(auth, 'btn:permission:delete');
 			if (rows[0].is_system) throw new ApiError(400, '系统内置角色不可删除');
+			// 与 Rust 后端一致：角色已分配给用户时拒绝删除
+			const [used] = await pool.query('SELECT id FROM user_roles WHERE role_id = ? LIMIT 1', [id]);
+			if (used.length) throw new ApiError(400, '该角色已分配给用户，请先解除分配');
 			await pool.query('DELETE FROM role_permissions WHERE role_id = ?', [id]);
-			await pool.query('DELETE FROM user_roles WHERE role_id = ?', [id]);
 			await pool.query('DELETE FROM roles WHERE id = ?', [id]);
 			return send(res, 204);
 		}

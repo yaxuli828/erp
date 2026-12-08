@@ -26,6 +26,8 @@ pub struct Unit {
 pub struct Filter {
     #[serde(default)]
     pub r#type: Option<String>,
+    #[serde(flatten)]
+    pub page: crate::routes::PageQuery,
 }
 
 #[derive(Debug, Deserialize)]
@@ -53,16 +55,19 @@ pub fn routes() -> Router<AppState> {
         .route("/{id}", axum::routing::put(update).delete(remove))
 }
 
-/// GET /api/units?type= —— 单位列表（可按 计重/计数 筛选）
+/// GET /api/units?type= —— 单位列表（可按 计重/计数 筛选；page/page_size 可选分页）
 async fn list(
     auth: AuthUser,
     State(state): State<AppState>,
     Query(f): Query<Filter>,
-) -> AppResult<Json<Vec<Unit>>> {
+) -> AppResult<Json<Value>> {
+    // 菜单权限 + 登录态校验（token_version），并复用权限集合派生数据范围（避免二次查库）
+    let (is_admin, perms) =
+        crate::routes::rbac::require_perm_with(&auth, &state.db, "menu:units").await?;
     // 数据权限：all=全部 / own=仅本人创建 / none=不可见
-    let scope = crate::routes::rbac::units_scope(&state.db, auth.id).await?;
+    let scope = crate::routes::rbac::units_scope_from(is_admin, &perms);
     if scope == "none" {
-        return Ok(Json(vec![]));
+        return Ok(Json(json!([])));
     }
     let mut clauses: Vec<&str> = Vec::new();
     let mut binds: Vec<String> = Vec::new();
@@ -79,18 +84,36 @@ async fn list(
     } else {
         format!("WHERE {}", clauses.join(" AND "))
     };
-    let sql = format!(
+    let base_sql = format!(
         "SELECT id, name, unit_type, base_rate, source, alias, created_by, updated_by,
                 DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%s') AS created_at,
                 DATE_FORMAT(updated_at, '%Y-%m-%dT%H:%i:%s') AS updated_at
-         FROM units {where_sql} ORDER BY id"
+         FROM units {where_sql}"
     );
-    let mut q = sqlx::query_as::<_, Unit>(&sql);
+    // 分页：传 page_size 时返回 {items,total,page,page_size}
+    if let Some((page, page_size)) = f.page.resolve() {
+        let count_sql = format!("SELECT COUNT(*) FROM ({base_sql}) AS t");
+        let mut cq = sqlx::query_as::<_, (i64,)>(&count_sql);
+        for b in &binds {
+            cq = cq.bind(b);
+        }
+        let (total,): (i64,) = cq.fetch_one(&state.db).await?;
+        let page_sql = format!("{base_sql} ORDER BY id LIMIT ? OFFSET ?");
+        let mut q = sqlx::query_as::<_, Unit>(&page_sql);
+        for b in &binds {
+            q = q.bind(b);
+        }
+        q = q.bind(page_size).bind((page - 1) * page_size);
+        let items = q.fetch_all(&state.db).await?;
+        return Ok(Json(json!({ "items": items, "total": total, "page": page, "page_size": page_size })));
+    }
+    let all_sql = format!("{base_sql} ORDER BY id");
+    let mut q = sqlx::query_as::<_, Unit>(&all_sql);
     for b in &binds {
         q = q.bind(b);
     }
     let rows = q.fetch_all(&state.db).await?;
-    Ok(Json(rows))
+    Ok(Json(json!(rows)))
 }
 
 /// POST /api/units —— 仅可新增计数单位（计重单位系统内置）
@@ -115,7 +138,7 @@ async fn create(
         return Err(AppError::BadRequest(format!("单位 {name} 已存在")));
     }
 
-    let id = sqlx::query(
+    let res = sqlx::query(
         "INSERT INTO units (name, unit_type, source, alias, created_by, updated_by)
          VALUES (?, 'count', 'custom', ?, ?, ?)",
     )
@@ -124,8 +147,15 @@ async fn create(
     .bind(&auth.username)
     .bind(&auth.username)
     .execute(&state.db)
-    .await?
-    .last_insert_id() as i64;
+    .await;
+    // 并发下 name 唯一键冲突兜底为 400（先查后插的竞态窗口）
+    let id = match res {
+        Ok(r) => r.last_insert_id() as i64,
+        Err(e) if crate::routes::is_duplicate_key(&e) => {
+            return Err(AppError::BadRequest(format!("单位 {name} 已存在")))
+        }
+        Err(e) => return Err(e.into()),
+    };
 
     get_one(&state, id).await
 }
@@ -168,9 +198,11 @@ async fn remove(
     if row.source == "system" {
         return Err(AppError::Forbidden("系统内置单位不可删除".into()));
     }
-    let used: Option<(i64,)> = sqlx::query_as("SELECT id FROM products WHERE unit = ? LIMIT 1")
+    // 占用检查与删除在同一事务内，收窄并发窗口
+    let mut tx = state.db.begin().await?;
+    let used: Option<(i64,)> = sqlx::query_as("SELECT id FROM products WHERE unit = ? LIMIT 1 FOR UPDATE")
         .bind(&row.name)
-        .fetch_optional(&state.db)
+        .fetch_optional(&mut *tx)
         .await?;
     if used.is_some() {
         return Err(AppError::BadRequest(format!(
@@ -180,8 +212,9 @@ async fn remove(
     }
     sqlx::query("DELETE FROM units WHERE id = ?")
         .bind(id)
-        .execute(&state.db)
+        .execute(&mut *tx)
         .await?;
+    tx.commit().await?;
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
@@ -228,6 +261,8 @@ async fn import(
         failed: vec![],
     };
 
+    // 整体事务：任一行 SQL 出错则全部回滚，避免半截导入
+    let mut tx = state.db.begin().await?;
     for (i, item) in p.items.iter().enumerate() {
         let name = item.name.trim().to_string();
         let alias = item.alias.as_deref().unwrap_or("").trim().to_string();
@@ -253,20 +288,23 @@ async fn import(
             .bind(item.alias.as_deref().unwrap_or("").trim())
             .bind(&auth.username)
             .bind(&auth.username)
-            .execute(&state.db)
+            .execute(&mut *tx)
             .await?;
         result.created += 1;
     }
+    tx.commit().await?;
 
     Ok(Json(result))
 }
 
 /// GET /api/units/convert?from=&to=&qty= —— 计重单位两两转换（系统内置换算率派生）
 async fn convert(
-    _auth: AuthUser,
+    auth: AuthUser,
     State(state): State<AppState>,
     Query(q): Query<Convert>,
 ) -> AppResult<Json<Value>> {
+    // 校验登录态（token_version）：改过密码的旧令牌不得再调用
+    crate::routes::rbac::check_token_version(&state.db, &auth).await?;
     let qty = q.qty.unwrap_or(1.0);
 
     let from: Unit = sqlx::query_as::<_, Unit>(

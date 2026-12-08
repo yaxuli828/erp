@@ -1,7 +1,8 @@
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 
 use crate::auth::{hash_password, AuthUser};
 use crate::error::{AppError, AppResult};
@@ -59,6 +60,22 @@ async fn user_role_codes(state: &AppState, user_id: i64) -> AppResult<Vec<String
     Ok(rows.into_iter().map(|r| r.0).collect())
 }
 
+/// 写入审计日志；失败只告警，不影响主流程
+async fn audit(state: &AppState, actor: &str, action: &str, target: &str, detail: &str) {
+    if let Err(e) = sqlx::query(
+        "INSERT INTO audit_logs (actor, action, target, detail) VALUES (?, ?, ?, ?)",
+    )
+    .bind(actor)
+    .bind(action)
+    .bind(target)
+    .bind(detail)
+    .execute(&state.db)
+    .await
+    {
+        tracing::warn!("审计日志写入失败: {e}");
+    }
+}
+
 
 /// POST /api/users/import —— Excel 导入用户
 #[derive(Debug, Deserialize)]
@@ -110,6 +127,8 @@ async fn import(
         failed: vec![],
     };
 
+    // 整体事务：任一行 SQL 出错则全部回滚，避免半截导入
+    let mut tx = state.db.begin().await?;
     for (i, item) in p.items.iter().enumerate() {
         let username = item.username.trim().to_string();
         let display = item.display_name.as_deref().unwrap_or("").trim().to_string();
@@ -132,7 +151,7 @@ async fn import(
         if !role_code.is_empty() {
             let row: Option<(i64,)> = sqlx::query_as("SELECT id FROM roles WHERE code = ?")
                 .bind(&role_code)
-                .fetch_optional(&state.db)
+                .fetch_optional(&mut *tx)
                 .await?;
             match row {
                 Some((rid,)) => {
@@ -155,18 +174,27 @@ async fn import(
         .bind(legacy_role)
         .bind(&auth.username)
         .bind(&auth.username)
-        .execute(&state.db)
+        .execute(&mut *tx)
         .await?;
         let new_id = ins.last_insert_id() as i64;
         if let Some(rid) = role_id {
             sqlx::query("INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)")
                 .bind(new_id)
                 .bind(rid)
-                .execute(&state.db)
+                .execute(&mut *tx)
                 .await?;
         }
         result.created += 1;
     }
+    tx.commit().await?;
+    audit(
+        &state,
+        &auth.username,
+        "user.import",
+        "",
+        &format!("共 {} 行，成功 {} 行，失败 {} 行", result.total, result.created, result.failed.len()),
+    )
+    .await;
 
     Ok(Json(result))
 }
@@ -196,18 +224,31 @@ async fn to_out(state: &AppState, id: i64) -> AppResult<UserOut> {
     })
 }
 
-/// GET /api/users —— 用户列表（需权限管理菜单权限）
-async fn list(auth: AuthUser, State(state): State<AppState>) -> AppResult<Json<Vec<UserOut>>> {
+const USER_SELECT: &str = "SELECT id, username, display_name, role, created_by, updated_by,
+        DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%s') AS created_at,
+        DATE_FORMAT(updated_at, '%Y-%m-%dT%H:%i:%s') AS updated_at
+    FROM users";
+
+/// GET /api/users —— 用户列表（需权限管理菜单权限；page/page_size 可选分页）
+async fn list(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Query(f): Query<crate::routes::PageQuery>,
+) -> AppResult<Json<Value>> {
     require_perm(&auth, &state.db, "menu:permission").await?;
+    let paging = f.resolve();
     let rows: Vec<(i64, String, String, String, String, String, Option<String>, Option<String>)> =
-        sqlx::query_as(
-            "SELECT id, username, display_name, role, created_by, updated_by,
-                    DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%s') AS created_at,
-                    DATE_FORMAT(updated_at, '%Y-%m-%dT%H:%i:%s') AS updated_at
-             FROM users ORDER BY id",
-        )
-        .fetch_all(&state.db)
-        .await?;
+        if let Some((page, page_size)) = paging {
+            sqlx::query_as(&format!("{USER_SELECT} ORDER BY id LIMIT ? OFFSET ?"))
+                .bind(page_size)
+                .bind((page - 1) * page_size)
+                .fetch_all(&state.db)
+                .await?
+        } else {
+            sqlx::query_as(&format!("{USER_SELECT} ORDER BY id"))
+                .fetch_all(&state.db)
+                .await?
+        };
     let mut out = Vec::with_capacity(rows.len());
     for r in rows {
         out.push(UserOut {
@@ -222,7 +263,14 @@ async fn list(auth: AuthUser, State(state): State<AppState>) -> AppResult<Json<V
             roles: user_role_codes(&state, r.0).await?,
         });
     }
-    Ok(Json(out))
+    // 分页请求需带 total
+    if let Some((page, page_size)) = paging {
+        let (total,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM users")
+            .fetch_one(&state.db)
+            .await?;
+        return Ok(Json(json!({ "items": out, "total": total, "page": page, "page_size": page_size })));
+    }
+    Ok(Json(json!(out)))
 }
 
 /// POST /api/users —— 创建用户并分配角色
@@ -264,29 +312,38 @@ async fn create(
     };
 
     let hash = hash_password(&payload.password)?;
-    let mut tx = state.db.begin().await?;
-    let id = sqlx::query(
-        "INSERT INTO users (username, password_hash, display_name, role, created_by, updated_by)
-         VALUES (?, ?, ?, ?, ?, ?)",
-    )
-    .bind(&username)
-    .bind(hash)
-    .bind(payload.display_name.as_deref().unwrap_or(""))
-    .bind(legacy_role)
-    .bind(&auth.username)
-    .bind(&auth.username)
-    .execute(&mut *tx)
-    .await?
-    .last_insert_id() as i64;
-
-    for rid in &payload.role_ids {
-        sqlx::query("INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)")
-            .bind(id)
-            .bind(rid)
-            .execute(&mut *tx)
-            .await?;
-    }
-    tx.commit().await?;
+    let id = {
+        let mut tx = state.db.begin().await?;
+        let res = sqlx::query(
+            "INSERT INTO users (username, password_hash, display_name, role, created_by, updated_by)
+             VALUES (?, ?, ?, ?, ?, ?)",
+        )
+        .bind(&username)
+        .bind(hash)
+        .bind(payload.display_name.as_deref().unwrap_or(""))
+        .bind(legacy_role)
+        .bind(&auth.username)
+        .bind(&auth.username)
+        .execute(&mut *tx)
+        .await;
+        // 并发下 username 唯一键冲突兜底为 400（先查后插的竞态窗口）
+        let id = match res {
+            Ok(r) => r.last_insert_id() as i64,
+            Err(e) if crate::routes::is_duplicate_key(&e) => {
+                return Err(AppError::BadRequest(format!("用户名 {username} 已存在")))
+            }
+            Err(e) => return Err(e.into()),
+        };
+        for rid in &payload.role_ids {
+            sqlx::query("INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)")
+                .bind(id)
+                .bind(rid)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        id
+    };
 
     Ok(Json(to_out(&state, id).await?))
 }
@@ -300,14 +357,21 @@ async fn update(
 ) -> AppResult<Json<UserOut>> {
     require_perm(&auth, &state.db, "btn:permission:update").await?;
 
-    let target: Option<(i64,)> = sqlx::query_as("SELECT id FROM users WHERE id = ?")
+    let target: Option<(String,)> = sqlx::query_as("SELECT username FROM users WHERE id = ?")
         .bind(id)
         .fetch_optional(&state.db)
         .await?;
-    if target.is_none() {
-        return Err(AppError::NotFound(format!("用户 {id} 不存在")));
-    }
+    let target = match target {
+        Some((name,)) => name,
+        None => return Err(AppError::NotFound(format!("用户 {id} 不存在"))),
+    };
 
+    // 先做全部输入校验，再进入事务，避免中途失败留下半截修改
+    if let Some(password) = payload.password.as_deref() {
+        if password.len() < 6 {
+            return Err(AppError::BadRequest("密码至少 6 位".into()));
+        }
+    }
     // 防止把自己改成无管理员角色导致无人能管理
     if let Some(role_ids) = payload.role_ids.as_ref() {
         if id == auth.id {
@@ -325,7 +389,11 @@ async fn update(
                 return Err(AppError::BadRequest("不能取消自己的管理员角色".into()));
             }
         }
-        let mut tx = state.db.begin().await?;
+    }
+
+    // 角色 / 显示名 / 密码 / updated_by 在同一事务内提交
+    let mut tx = state.db.begin().await?;
+    if let Some(role_ids) = payload.role_ids.as_ref() {
         sqlx::query("DELETE FROM user_roles WHERE user_id = ?")
             .bind(id)
             .execute(&mut *tx)
@@ -337,14 +405,14 @@ async fn update(
                 .execute(&mut *tx)
                 .await?;
         }
-        // 同步 legacy role 列
+        // 同步 legacy role 列（必须在同一事务连接上查，否则读到的是未提交前的旧角色）
         let has_admin = {
             let row: Option<(i64,)> = sqlx::query_as(
                 "SELECT ur.id FROM user_roles ur JOIN roles r ON r.id = ur.role_id
                  WHERE ur.user_id = ? AND r.code = 'admin'",
             )
             .bind(id)
-            .fetch_optional(&state.db)
+            .fetch_optional(&mut *tx)
             .await?;
             row.is_some()
         };
@@ -353,32 +421,33 @@ async fn update(
             .bind(id)
             .execute(&mut *tx)
             .await?;
-        tx.commit().await?;
     }
-
     if let Some(name) = payload.display_name.as_deref() {
         sqlx::query("UPDATE users SET display_name = ? WHERE id = ?")
             .bind(name)
             .bind(id)
-            .execute(&state.db)
+            .execute(&mut *tx)
             .await?;
     }
     if let Some(password) = payload.password.as_deref() {
-        if password.len() < 6 {
-            return Err(AppError::BadRequest("密码至少 6 位".into()));
-        }
         let hash = hash_password(password)?;
-        sqlx::query("UPDATE users SET password_hash = ? WHERE id = ?")
+        // token_version +1：该用户此前签发的所有 JWT 立即失效，需重新登录
+        sqlx::query("UPDATE users SET password_hash = ?, token_version = token_version + 1 WHERE id = ?")
             .bind(hash)
             .bind(id)
-            .execute(&state.db)
+            .execute(&mut *tx)
             .await?;
     }
     sqlx::query("UPDATE users SET updated_by = ? WHERE id = ?")
         .bind(&auth.username)
         .bind(id)
-        .execute(&state.db)
+        .execute(&mut *tx)
         .await?;
+    tx.commit().await?;
+
+    if payload.password.is_some() {
+        audit(&state, &auth.username, "user.password", &target, "修改了用户密码，旧登录态已失效").await;
+    }
 
     Ok(Json(to_out(&state, id).await?))
 }
@@ -393,6 +462,11 @@ async fn remove(
     if id == auth.id {
         return Err(AppError::BadRequest("不能删除自己".into()));
     }
+    // 删除前先取用户名，供审计日志使用（删除后查不到）
+    let name: Option<(String,)> = sqlx::query_as("SELECT username FROM users WHERE id = ?")
+        .bind(id)
+        .fetch_optional(&state.db)
+        .await?;
     let mut tx = state.db.begin().await?;
     sqlx::query("DELETE FROM user_roles WHERE user_id = ?")
         .bind(id)
@@ -406,6 +480,14 @@ async fn remove(
         return Err(AppError::NotFound(format!("用户 {id} 不存在")));
     }
     tx.commit().await?;
+    audit(
+        &state,
+        &auth.username,
+        "user.delete",
+        &name.map(|(n,)| n).unwrap_or_default(),
+        &format!("删除了用户 #{id}"),
+    )
+    .await;
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
