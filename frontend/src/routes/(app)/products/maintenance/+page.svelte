@@ -377,35 +377,52 @@
 		开启多单位
 	</label>
 	{#if form.multi_unit}
-		<div class="conv-group">
-			<span class="conv-title">{isWeight ? '单位转换链（首级填毛重/皮重，净重自动算）' : '单位转换链（每级填数量倍数）'}</span>
-			{#each form.convRows as row, i (i)}
-				<div class="conv-row">
-					<div class="conv-line1">
-						<span class="conv-from" title="源单位">{i === 0 ? (form.unit || '基本单位') : (form.convRows[i - 1].to_unit || '上一级目标')}</span>
-						<span class="conv-arrow">→</span>
-						<span class="conv-to">
-							{#if unitsOk}
-								<Combobox items={convItems(form, i)} bind:value={row.to_unit} placeholder="目标单位" />
+		<div class="conv-panel">
+			<div class="conv-head">
+				<span class="conv-title">{isWeight ? '单位转换链（首级填毛重/皮重，净重自动算）' : '单位转换链（每级填数量倍数）'}</span>
+				<button type="button" class="conv-add" onclick={() => form.convRows.push({ to_unit: '', qty: '', gross: '', tare: '' })}>+ 添加转换</button>
+			</div>
+			<table class="conv-table">
+				<thead>
+					<tr>
+						<th>基本单位</th>
+						<th>目标单位</th>
+						<th>毛重</th>
+						<th>皮重</th>
+						<th>净重</th>
+						<th title="1 个目标单位 = N 个左侧单位">数量</th>
+						<th>操作</th>
+					</tr>
+				</thead>
+				<tbody>
+					{#each form.convRows as row, i (i)}
+						<tr>
+							<td>{i === 0 ? (form.unit || '—') : (form.convRows[i - 1].to_unit || '—')}</td>
+							<td class="conv-td-to">
+								{#if unitsOk}
+									<Combobox items={convItems(form, i)} bind:value={row.to_unit} placeholder="目标单位" />
+								{:else}
+									<input bind:value={row.to_unit} placeholder="目标单位" />
+								{/if}
+							</td>
+							{#if isWeight && i === 0}
+								<td><input bind:value={row.gross} placeholder="0" /></td>
+								<td><input bind:value={row.tare} placeholder="0" title="可留空，缺省按 0 计算" /></td>
+								<td class="conv-net">{convNet(row) || '-'}</td>
+								<td class="conv-na">-</td>
 							{:else}
-								<input bind:value={row.to_unit} placeholder="目标单位" />
+								<td class="conv-na">-</td>
+								<td class="conv-na">-</td>
+								<td class="conv-na">-</td>
+								<td><input bind:value={row.qty} placeholder="0" /></td>
 							{/if}
-						</span>
-						<button type="button" class="conv-del" onclick={() => form.convRows.splice(i, 1)}>删</button>
-					</div>
-					<div class="conv-line2">
-						{#if isWeight && i === 0}
-							<span class="conv-field">毛重<input bind:value={row.gross} placeholder="0" /></span>
-							<span class="conv-field">皮重<input bind:value={row.tare} placeholder="0" /></span>
-							<span class="conv-net">净重 {convNet(row) || '-'}</span>
-						{:else}
-							<!-- 数量倍数文案直接用已选单位名：如「1 罐 = 4 包」，未选时回退通称 -->
-							<span class="conv-field">1 {row.to_unit || '目标单位'} =<input bind:value={row.qty} placeholder="0" />{i === 0 ? (form.unit || '源单位') : (form.convRows[i - 1].to_unit || '源单位')}</span>
-						{/if}
-					</div>
-				</div>
-			{/each}
-			<button type="button" class="conv-add" onclick={() => form.convRows.push({ to_unit: '', qty: '', gross: '', tare: '' })}>+ 添加转换级</button>
+							<td><button type="button" class="conv-del" onclick={() => form.convRows.splice(i, 1)}>删除</button></td>
+						</tr>
+					{:else}
+						<tr><td colspan="7" class="conv-empty">暂无转换，点击右上角「添加转换」新增一级</td></tr>
+					{/each}
+				</tbody>
+			</table>
 		</div>
 	{/if}
 {/snippet}
@@ -524,26 +541,28 @@
 			<h2>编辑商品 {editProd?.code ?? ''}</h2>
 			{#if editProd}
 				<form onsubmit={(e) => { e.preventDefault(); saveEdit(); }}>
-					<label>商品类型
+					<div class="ptype-row">
+						<span class="ptype-label">商品类型</span>
 						<span class="tag {editProd.product_type === 'weight' ? 'tag-w' : 'tag-c'}">
 							{editProd.product_type === 'weight' ? '计重' : '计数'}（创建后不可改）
 						</span>
-					</label>
-					<label>商品名称 *<input bind:value={editForm.name} autocomplete="off" /></label>
-					<label>所属分类 *
-						<CategoryTreeSelect cats={tree} bind:value={editForm.category_id} placeholder="选择分类（仅三级可选）" />
-					</label>
-					<label>基本单位 *
-						{#if unitsOk}
-							<Combobox items={editUnitItems} bind:value={editForm.unit} placeholder="搜索并选择单位" />
-						{:else}
-							<input bind:value={editForm.unit} />
-						{/if}
-					</label>
-					{@render convEditor(editForm, editProd?.product_type === 'weight')}
-					<label>规格<input bind:value={editForm.spec} /></label>
-					<label>品牌<input bind:value={editForm.brand} placeholder="可留空" /></label>
-					<label>主条码<input bind:value={editForm.barcode} placeholder="可留空" /></label>
+					</div>
+					<div class="form-grid">
+						<label>商品名称 *<input bind:value={editForm.name} autocomplete="off" /></label>
+						<label>所属分类 *
+							<CategoryTreeSelect cats={tree} bind:value={editForm.category_id} placeholder="选择分类（仅三级可选）" />
+						</label>
+						<label>基本单位 *
+							{#if unitsOk}
+								<Combobox items={editUnitItems} bind:value={editForm.unit} placeholder="搜索并选择单位" />
+							{:else}
+								<input bind:value={editForm.unit} />
+							{/if}
+						</label>
+						<label>规格<input bind:value={editForm.spec} /></label>
+						<label>品牌<input bind:value={editForm.brand} placeholder="可留空" /></label>
+						<label>主条码<input bind:value={editForm.barcode} placeholder="可留空" /></label>
+					</div>
 					<div class="bc-group">
 						<span class="bc-title">附加条码</span>
 						{#each editForm.extras as _bc, i (i)}
@@ -554,6 +573,7 @@
 						{/each}
 						<button type="button" class="bc-add" onclick={() => editForm.extras.push('')}>+ 添加附加条码</button>
 					</div>
+					{@render convEditor(editForm, editProd?.product_type === 'weight')}
 					<div class="actions">
 						{#if session.can('btn:maintenance:delete')}
 							<button type="button" class="danger" onclick={deleteProduct}>删除商品</button>
@@ -574,21 +594,22 @@
 			{#if toast}<div class="toast" role="alert">{toast}</div>{/if}
 			<h2>{addType === 'weight' ? '新增计重商品' : '新增计数商品'}</h2>
 			<form onsubmit={(e) => { e.preventDefault(); saveAdd(); }}>
-				<label>商品名称 *<input bind:value={addForm.name} autocomplete="off" /></label>
-				<label>所属分类 *
-					<CategoryTreeSelect cats={tree} bind:value={addForm.category_id} placeholder="选择分类（仅三级可选）" />
-				</label>
-				<label>基本单位 *
-					{#if unitsOk}
-						<Combobox items={unitItems} bind:value={addForm.unit} placeholder="搜索并选择单位" />
-					{:else}
-						<input bind:value={addForm.unit} placeholder={addType === 'weight' ? '如 kg（需为计重单位）' : '如 个（需为计数单位）'} />
-					{/if}
-				</label>
-				{@render convEditor(addForm, addType === 'weight')}
-				<label>规格<input bind:value={addForm.spec} /></label>
-				<label>品牌<input bind:value={addForm.brand} placeholder="可留空" /></label>
-				<label>主条码<input bind:value={addForm.barcode} placeholder="可留空" /></label>
+				<div class="form-grid">
+					<label>商品名称 *<input bind:value={addForm.name} autocomplete="off" /></label>
+					<label>所属分类 *
+						<CategoryTreeSelect cats={tree} bind:value={addForm.category_id} placeholder="选择分类（仅三级可选）" />
+					</label>
+					<label>基本单位 *
+						{#if unitsOk}
+							<Combobox items={unitItems} bind:value={addForm.unit} placeholder="搜索并选择单位" />
+						{:else}
+							<input bind:value={addForm.unit} placeholder={addType === 'weight' ? '如 kg（需为计重单位）' : '如 个（需为计数单位）'} />
+						{/if}
+					</label>
+					<label>规格<input bind:value={addForm.spec} /></label>
+					<label>品牌<input bind:value={addForm.brand} placeholder="可留空" /></label>
+					<label>主条码<input bind:value={addForm.barcode} placeholder="可留空" /></label>
+				</div>
 				<div class="bc-group">
 					<span class="bc-title">附加条码</span>
 					{#each addForm.extras as _bc, i (i)}
@@ -599,6 +620,7 @@
 					{/each}
 					<button type="button" class="bc-add" onclick={() => addForm.extras.push('')}>+ 添加附加条码</button>
 				</div>
+				{@render convEditor(addForm, addType === 'weight')}
 				<div class="actions">
 					<button type="button" onclick={() => (showAdd = false)}>取消</button>
 					<button type="submit" class="primary" disabled={saving}>{saving ? '保存中…' : '保存'}</button>
@@ -662,7 +684,8 @@
 	.muted { color: #999; font-size: 0.85rem; }
 	.error { color: #c0392b; }
 	.overlay { position: fixed; inset: 0; background: rgb(0 0 0 / 0.35); display: flex; align-items: center; justify-content: center; z-index: 50; }
-	.modal { position: relative; background: #fff; border-radius: 8px; padding: 1.2rem 1.4rem; width: 380px; max-width: 92vw; box-shadow: 0 4px 20px rgb(0 0 0 / 0.18); }
+	/* 弹窗加宽：上半横排字段 + 下半转换链表格；内容超高时弹窗内滚动 */
+	.modal { position: relative; background: #fff; border-radius: 8px; padding: 1.2rem 1.4rem; width: min(760px, 94vw); max-height: 88vh; overflow-y: auto; box-shadow: 0 4px 20px rgb(0 0 0 / 0.18); }
 	.modal h2 { font-size: 1rem; margin: 0 0 0.9rem; }
 	.modal label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.85rem; color: #666; margin-bottom: 0.6rem; }
 	.modal input, .modal select { padding: 0.45rem; border: 1px solid #ccc; border-radius: 4px; }
@@ -670,6 +693,11 @@
 	.modal .actions { display: flex; gap: 0.5rem; justify-content: flex-end; align-items: center; margin-top: 0.8rem; }
 	.modal .actions .spacer { flex: 1; }
 	button.danger { background: #fff; border-color: #d9d9d9; color: #c0392b; }
+	/* 编辑弹窗商品类型行：只读 tag，放在字段网格上方 */
+	.ptype-row { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.7rem; }
+	.ptype-label { font-size: 0.85rem; color: #666; }
+	/* 上半区字段：两列网格横排（名称|分类、基本单位|规格、品牌|主条码） */
+	.form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 1rem; }
 	.bc-group { display: flex; flex-direction: column; }
 	.bc-title { display: block; font-size: 0.85rem; color: #666; margin-bottom: 0.6rem; }
 	.bc-row { display: flex; gap: 0.5rem; align-items: center; margin-bottom: 0.6rem; }
@@ -678,23 +706,25 @@
 	.bc-row button { padding: 0.4rem 0.7rem; border: 1px solid #ccc; border-radius: 4px; background: #fff; color: #c0392b; cursor: pointer; }
 	.bc-add { align-self: flex-start; padding: 0.2rem 0.6rem; font-size: 0.8rem; color: #1677ff; border-color: #91caff; background: #fff; }
 	.bc-more { color: #999; font-size: 0.78rem; margin-left: 0.25rem; }
-	/* 多单位开关与转换链编辑器（复用弹窗 label/input 基础样式） */
-	.mu-switch { flex-direction: row; align-items: center; gap: 0.4rem; cursor: pointer; color: #333; }
-	.mu-switch input { width: auto; margin: 0; }
-	.conv-group { display: flex; flex-direction: column; gap: 0.45rem; border: 1px dashed #d9d9d9; border-radius: 4px; background: #fafafa; padding: 0.5rem 0.6rem; margin-bottom: 0.6rem; }
+	/* 多单位开关（弹窗内）+ 转换链面板：头部标题 + 右上角添加按钮，下方列表式表格 */
+	/* 提权盖过 .modal label 的竖排布局：开关须横排（勾选框在左、文字在右） */
+	.modal .mu-switch { flex-direction: row; align-items: center; gap: 0.4rem; cursor: pointer; color: #333; margin-bottom: 0.6rem; }
+	.modal .mu-switch input { width: auto; margin: 0; }
+	.conv-panel { border: 1px dashed #d9d9d9; border-radius: 4px; background: #fafafa; padding: 0.6rem 0.7rem; margin-bottom: 0.6rem; }
+	.conv-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.5rem; }
 	.conv-title { font-size: 0.8rem; color: #666; }
-	.conv-row { display: flex; flex-direction: column; gap: 0.3rem; background: #fff; border: 1px solid #e5e6eb; border-radius: 4px; padding: 0.4rem 0.5rem; }
-	.conv-line1 { display: flex; align-items: center; gap: 0.35rem; }
-	.conv-from { min-width: 56px; max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.85rem; color: #333; background: #f5f5f5; border: 1px solid #e5e6eb; border-radius: 4px; padding: 0.3rem 0.4rem; }
-	.conv-arrow { color: #999; flex-shrink: 0; }
-	.conv-to { flex: 1; min-width: 0; }
-	.conv-del { padding: 0.25rem 0.5rem; font-size: 0.8rem; color: #c0392b; background: #fff; border-color: #d9d9d9; flex-shrink: 0; }
-	.conv-line2 { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
-	.conv-field { display: inline-flex; align-items: center; gap: 0.3rem; font-size: 0.8rem; color: #666; }
-	.conv-field input { width: 64px; padding: 0.3rem 0.4rem; border: 1px solid #ccc; border-radius: 4px; }
-	.conv-field input:focus { outline: none; border-color: #1677ff; }
-	.conv-net { font-size: 0.8rem; color: #1677ff; }
-	.conv-add { align-self: flex-start; padding: 0.2rem 0.6rem; font-size: 0.8rem; color: #1677ff; border-color: #91caff; background: #fff; }
+	.conv-add { padding: 0.2rem 0.6rem; font-size: 0.8rem; color: #1677ff; border-color: #91caff; background: #fff; }
+	.conv-table { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid #e5e6eb; border-radius: 4px; }
+	.conv-table th { background: #fafafa; color: #666; font-weight: 600; font-size: 0.8rem; text-align: left; padding: 0.4rem 0.5rem; border-bottom: 1px solid #e5e6eb; white-space: nowrap; }
+	.conv-table td { padding: 0.35rem 0.5rem; border-bottom: 1px solid #f0f0f0; font-size: 0.85rem; color: #333; white-space: nowrap; }
+	.conv-table tbody tr:last-child td { border-bottom: none; }
+	.conv-td-to { min-width: 130px; }
+	.conv-table td input { width: 72px; padding: 0.3rem 0.4rem; border: 1px solid #ccc; border-radius: 4px; }
+	.conv-table td input:focus { outline: none; border-color: #1677ff; }
+	.conv-net { color: #1677ff; }
+	.conv-na { color: #ccc; text-align: center; }
+	.conv-empty { text-align: center; color: #999; padding: 0.8rem 0.5rem; }
+	.conv-del { padding: 0.2rem 0.6rem; font-size: 0.8rem; color: #c0392b; background: #fff; border-color: #d9d9d9; }
 	.toast { position: fixed; top: 24px; left: 50%; transform: translateX(-50%); background: rgb(0 0 0 / 0.75); color: #fff; padding: 0.5rem 1.2rem; border-radius: 4px; font-size: 0.9rem; z-index: 100; }
 	.modal .toast { position: absolute; top: 10px; }
 </style>
