@@ -436,7 +436,7 @@
 	button { padding: 0.4rem 0.8rem; border: 1px solid #ccc; border-radius: 4px; background: #f5f5f5; cursor: pointer; }
 	button.primary { background: #1677ff; border-color: #1677ff; color: #fff; }
 	button:disabled { opacity: 0.6; cursor: default; }
-	.tag { padding: 0.1rem 0.5rem; border-radius: 3px; background: #f0f0f0; font-size: 0.8rem; margin-right: 0.3rem; }
+	.tag { padding: 0.1rem 0.5rem; border-radius: 3px; background: #f0f0f0; font-size: 13px; margin-right: 0.3rem; }
 	.muted { color: #999; font-size: 0.85rem; }
 	.error { color: #c0392b; }
 	.overlay { position: fixed; inset: 0; background: rgb(0 0 0 / 0.35); display: flex; align-items: center; justify-content: center; z-index: 50; }

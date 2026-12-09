@@ -227,18 +227,18 @@
 	table.fixed { table-layout: fixed; }
 	table.fixed th, table.fixed td { overflow: hidden; text-overflow: ellipsis; }
 	table.fixed td.ops { overflow: visible; }
-	th { background: #f5f7fa; color: #666; font-size: 0.85rem; font-weight: 600; text-align: left; padding: 0.65rem 0.9rem; white-space: nowrap; }
-	td { padding: 0.65rem 0.9rem; border-bottom: 1px solid #f0f0f0; font-size: 0.9rem; white-space: nowrap; }
+	th { background: #f5f7fa; color: #666; font-size: 13px; font-weight: 600; text-align: left; padding: 0.65rem 0.9rem; white-space: nowrap; }
+	td { padding: 0.65rem 0.9rem; border-bottom: 1px solid #f0f0f0; font-size: 13px; white-space: nowrap; }
 	tbody tr:last-child td { border-bottom: none; }
 	tbody tr:nth-child(even) td { background: #fafafa; }
 	tbody tr:not(.filler):hover td { background: #f0f7ff; }
 	/* 占位行：无内边距、按实测行高撑开，高度含底边框，与真实行对齐；斑马纹由 nth-child 规则自动套用 */
 	tbody tr.filler td { padding: 0; box-sizing: border-box; }
 	.ops { white-space: nowrap; }
-	.ops :global(button) { padding: 0.25rem 0.7rem; font-size: 0.85rem; background: #fff; border: 1px solid #d9d9d9; border-radius: 4px; color: #1677ff; cursor: pointer; margin-right: 0.3rem; }
+	.ops :global(button) { padding: 0.25rem 0.7rem; font-size: 13px; background: #fff; border: 1px solid #d9d9d9; border-radius: 4px; color: #1677ff; cursor: pointer; margin-right: 0.3rem; }
 	.ops :global(button.danger) { color: #c0392b; }
 	.ops :global(button:hover) { border-color: currentColor; }
-	.muted { color: #999; font-size: 0.85rem; }
+	.muted { color: #999; font-size: 13px; }
 	.overlay { position: fixed; inset: 0; background: rgb(0 0 0 / 0.35); display: flex; align-items: center; justify-content: center; z-index: 50; }
 	.modal { background: #fff; border-radius: 8px; padding: 1.2rem 1.4rem; width: 320px; max-width: 92vw; max-height: 80vh; overflow-y: auto; box-shadow: 0 4px 20px rgb(0 0 0 / 0.18); }
 	.modal h2 { font-size: 1rem; margin: 0 0 0.4rem; }

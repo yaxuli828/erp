@@ -699,7 +699,7 @@
 	.right-card :global(thead th) { position: sticky; top: 0; z-index: 2; background: #fff; }
 	.codelink { background: none; border: none; padding: 0; color: #1677ff; text-decoration: underline; cursor: pointer; font: inherit; }
 	.codelink:hover { color: #4096ff; }
-	.tag { display: inline-block; padding: 0.05rem 0.45rem; border-radius: 3px; font-size: 0.78rem; }
+	.tag { display: inline-block; padding: 0.05rem 0.45rem; border-radius: 3px; font-size: 13px; }
 	.tag-w { background: #fff7e6; color: #d46b08; }
 	.tag-c { background: #e6f4ff; color: #1677ff; }
 	.tag-n { background: #f5f5f5; color: #999; }
@@ -740,7 +740,7 @@
 	.bc-row input:focus { outline: none; border-color: #1677ff; }
 	.bc-row button { padding: 0.4rem 0.7rem; border: 1px solid #ccc; border-radius: 4px; background: #fff; color: #c0392b; cursor: pointer; }
 	.bc-add { align-self: flex-start; padding: 0.2rem 0.6rem; font-size: 0.8rem; color: #1677ff; border-color: #91caff; background: #fff; }
-	.bc-more { color: #999; font-size: 0.78rem; margin-left: 0.25rem; }
+	.bc-more { color: #999; font-size: 13px; margin-left: 0.25rem; }
 	/* 多单位开关（弹窗内）+ 转换链面板：头部标题 + 右上角添加按钮，下方列表式表格 */
 	/* 提权盖过 .modal label 的竖排布局：开关须横排（勾选框在左、文字在右） */
 	.modal .mu-switch { flex-direction: row; align-items: center; gap: 0.4rem; cursor: pointer; color: #333; margin-bottom: 0.6rem; }
