@@ -571,9 +571,12 @@
 						</div>
 						<label>规格<input bind:value={editForm.spec} /></label>
 						<label>品牌<input bind:value={editForm.brand} placeholder="可留空" /></label>
-						<label>主条码<input bind:value={editForm.barcode} placeholder="可留空" />
-							<!-- 附加条码入口：与主条码同行右对齐，点击弹出独立子窗口管理 -->
-							<button type="button" class="bc-toggle" onclick={() => { bcTarget = editForm; showBcModal = true; }}>增加附加条码{editForm.extras.length ? `（${editForm.extras.length}）` : ''}</button>
+						<label>主条码
+							<!-- 附加条码入口：与主条码输入框同行右侧，蓝色下划线，点击弹出独立子窗口管理 -->
+							<span class="bc-inline">
+								<input bind:value={editForm.barcode} placeholder="可留空" />
+								<button type="button" class="bc-toggle" onclick={() => { bcTarget = editForm; showBcModal = true; }}>增加附加条码{editForm.extras.length ? `（${editForm.extras.length}）` : ''}</button>
+							</span>
 						</label>
 					</div>
 					{@render convEditor(editForm, editProd?.product_type === 'weight')}
@@ -618,9 +621,12 @@
 					</div>
 					<label>规格<input bind:value={addForm.spec} /></label>
 					<label>品牌<input bind:value={addForm.brand} placeholder="可留空" /></label>
-					<label>主条码<input bind:value={addForm.barcode} placeholder="可留空" />
-						<!-- 附加条码入口：与主条码同行右对齐，点击弹出独立子窗口管理 -->
-						<button type="button" class="bc-toggle" onclick={() => { bcTarget = addForm; showBcModal = true; }}>增加附加条码{addForm.extras.length ? `（${addForm.extras.length}）` : ''}</button>
+					<label>主条码
+						<!-- 附加条码入口：与主条码输入框同行右侧，蓝色下划线，点击弹出独立子窗口管理 -->
+						<span class="bc-inline">
+							<input bind:value={addForm.barcode} placeholder="可留空" />
+							<button type="button" class="bc-toggle" onclick={() => { bcTarget = addForm; showBcModal = true; }}>增加附加条码{addForm.extras.length ? `（${addForm.extras.length}）` : ''}</button>
+						</span>
 					</label>
 				</div>
 				{@render convEditor(addForm, addType === 'weight')}
@@ -726,8 +732,10 @@
 	.grid-cell { position: relative; }
 	.grid-cell .mu-float { position: absolute; top: 0; right: 0; margin-bottom: 0; }
 	.bc-group { display: flex; flex-direction: column; }
-	/* 附加条码入口链接：与主条码输入框同行右端，蓝色 + 下划线 */
-	.bc-toggle { align-self: flex-end; margin-top: 0.3rem; padding: 0; border: none; background: none; color: #1677ff; font-size: 0.85rem; text-decoration: underline; cursor: pointer; }
+	/* 附加条码入口：与主条码输入框同行右侧，蓝色 + 下划线 */
+	.bc-inline { display: flex; align-items: center; gap: 0.5rem; }
+	.bc-inline input { flex: 1; min-width: 0; }
+	.bc-toggle { flex-shrink: 0; padding: 0; border: none; background: none; color: #1677ff; font-size: 0.85rem; text-decoration: underline; cursor: pointer; white-space: nowrap; }
 	.bc-toggle:hover { color: #4096ff; }
 	/* 附加条码子弹窗：叠在主弹窗（z-index 50）之上 */
 	.bc-overlay { z-index: 60; }
