@@ -216,6 +216,16 @@ components:
 - 标签类列（如类型/是/否）：DataTable 列配置加 `center: true`，表头与单元格同步水平居中。
 - 列宽按单元格内容实测分配：编码/条码等定长内容显示齐全不截断，人名列够四字中文，时间列按 16 字符（到分钟）分配。
 
+## 领域语义：商品条码与多单位
+
+- **主条码 = 基本单位的条码**：`products.unit` 是商品的基本单位（计量/定价/库存锚点），`product_barcodes.is_primary = 1` 那条就是基本单位的主条码。例：可口可乐 330ml 基本单位建「听」，主条码即单听的条码；采购按「箱」（1 箱 = 24 听）走换算链，箱只是 `product_units` 里的目标单位，不改变主条码归属。
+- **附加条码 = 一品多码**：`is_primary = 0` 的条码是同一商品、同一基本单位下因不同厂家/批次印刷的不同合法条码（零售行业一物多码），扫到任何一条都识别为同一商品。**不是**上级包装（箱/条）的条码。
+- **表结构口径**（勿改语义）：
+  - `products`：`unit`（基本单位）、`multi_unit`（是否开启多单位）、无 barcode 列（已迁出）；
+  - `product_barcodes`：`(product_id, barcode, is_primary)`，`barcode` 全局唯一（`uq_products_barcode`），条码不关联单位；
+  - `product_units`：转换链 `(product_id, sort_order, from_unit, to_unit, qty/gross/tare/net)`，首级 `from_unit` 恒为基本单位，与条码表相互独立。
+- 搜索/扫码命中：名称、规格、**任意条码**（主+附加）模糊匹配同一商品（`/api/products?q=`）。
+
 ## Do / Don't
 
 **Do**
