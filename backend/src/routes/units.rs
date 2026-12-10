@@ -141,7 +141,9 @@ async fn create(
     if name.chars().count() > 64 {
         return Err(AppError::BadRequest("名称最长 64 位".into()));
     }
+    // 别名留空默认等于单位名称（展示层回退名落库，前端「按别名显示单位」无需特判）
     let alias = p.alias.as_deref().unwrap_or("").trim().to_string();
+    let alias = if alias.is_empty() { name.clone() } else { alias };
     if alias.chars().count() > 255 {
         return Err(AppError::BadRequest("别名最长 255 位".into()));
     }
@@ -194,7 +196,9 @@ async fn update(
     if name.chars().count() > 64 {
         return Err(AppError::BadRequest("名称最长 64 位".into()));
     }
+    // 别名留空默认等于单位名称（与 create 同口径）
     let alias = p.alias.as_deref().unwrap_or("").trim().to_string();
+    let alias = if alias.is_empty() { name.clone() } else { alias };
     if alias.chars().count() > 255 {
         return Err(AppError::BadRequest("别名最长 255 位".into()));
     }
@@ -350,7 +354,9 @@ async fn import(
     let mut tx = state.db.begin().await?;
     for (i, item) in p.items.iter().enumerate() {
         let name = item.name.trim().to_string();
-        let alias = item.alias.as_deref().unwrap_or("").trim().to_string();
+        let alias_raw = item.alias.as_deref().unwrap_or("").trim().to_string();
+        // 别名留空默认等于单位名称（与 create/update 同口径）
+        let alias = if alias_raw.is_empty() { name.clone() } else { alias_raw.clone() };
         if name.is_empty() {
             result.failed.push(FailedRow {
                 row: i + 1,
@@ -386,7 +392,7 @@ async fn import(
         let res = sqlx::query("INSERT INTO units (name, unit_type, base_rate, source, alias, created_by, updated_by)
              VALUES (?, 'count', 1, 'custom', ?, ?, ?)")
             .bind(&name)
-            .bind(item.alias.as_deref().unwrap_or("").trim())
+            .bind(&alias)
             .bind(&auth.username)
             .bind(&auth.username)
             .execute(&mut *tx)
