@@ -123,6 +123,7 @@ components:
     alignment: "右对齐（flex-end），位于列表卡片下方"
     typography: "{typography.list}"
     controls: "每页显示下拉 + 共 N 条 + 上一页/下一页 + 第 x / y 页"
+    pageSizes: "200 / 400 / 800 / 1000，默认 200（全站统一）"
     component: "$lib/Pager.svelte（所有列表页复用）"
 ---
 
@@ -208,6 +209,7 @@ components:
 
 - 所有列表页底部统一放 `$lib/Pager.svelte`，**右对齐**（flex-end），13px。
 - 控件从左到右：每页显示下拉、共 N 条、上一页、第 x / y 页、下一页；按钮 4px 圆角 #d9d9d9 边框白底，禁用半透明。
+- 每页条目数选项统一 200 / 400 / 800 / 1000，默认 200。
 - 序号列跨页连续（indexOffset）；切换分类/搜索重置回第 1 页；数据变短自动钳制页码。
 
 ## Do / Don't

@@ -43,8 +43,7 @@
 
 	// ---- 分页 ----
 	let page = $state(1);
-	let pageSize = $state(20);
-	const PAGE_SIZES = [20, 50, 100];
+	let pageSize = $state(200);
 	const totalPages = $derived(Math.max(1, Math.ceil(products.length / pageSize)));
 	const paged = $derived(products.slice((page - 1) * pageSize, page * pageSize));
 	// 数据变短（删除/筛选）时钳制页码，防止停在越界页显示空白
@@ -557,7 +556,7 @@
 	</div>
 </div>
 
-<Pager bind:page bind:pageSize total={products.length} pageSizes={PAGE_SIZES} />
+<Pager bind:page bind:pageSize total={products.length} />
 
 {#if showEdit}
 	<div class="overlay" onclick={() => (showEdit = false)} ondragover={(e) => e.preventDefault()} ondrop={(e) => e.preventDefault()}>

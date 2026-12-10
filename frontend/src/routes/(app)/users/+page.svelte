@@ -78,7 +78,7 @@
 	);
 
 	let page = $state(1);
-	let pageSize = $state(100);
+	let pageSize = $state(200);
 	const totalPages = $derived(Math.max(1, Math.ceil(filteredUsers.length / pageSize)));
 	const paged = $derived(filteredUsers.slice((page - 1) * pageSize, page * pageSize));
 

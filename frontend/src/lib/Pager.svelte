@@ -4,7 +4,7 @@
 		page = $bindable(1),
 		pageSize = $bindable(100),
 		total = 0,
-		pageSizes = [100, 300, 500, 800]
+		pageSizes = [200, 400, 800, 1000]
 	} = $props();
 
 	const totalPages = $derived(Math.max(1, Math.ceil(total / pageSize)));

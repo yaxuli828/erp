@@ -53,7 +53,7 @@
 	}
 
 
-	let pageSize = $state(100);
+	let pageSize = $state(200);
 	let page = $state(1);
 	const pagerOk = $derived(session.can('btn:units:pager'));
 	const paged = $derived(pagerOk ? visible.slice((page - 1) * pageSize, page * pageSize) : visible);

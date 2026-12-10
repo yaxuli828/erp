@@ -45,7 +45,7 @@
 
 
 	let page = $state(1);
-	let pageSize = $state(100);
+	let pageSize = $state(200);
 
 	const filteredRoles = $derived(
 		roles.filter((r) => {

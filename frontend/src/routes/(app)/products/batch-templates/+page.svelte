@@ -40,7 +40,7 @@
 
 
 	let page = $state(1);
-	let pageSize = $state(100);
+	let pageSize = $state(200);
 
 	const COLUMNS = [
 		{ key: 'name', label: '名称' },

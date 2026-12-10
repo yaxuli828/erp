@@ -27,7 +27,7 @@
 		onclose
 	} = $props();
 
-	const PAGE_SIZES = [100, 300, 500, 800];
+	const PAGE_SIZES = [200, 400, 800, 1000];
 
 	// ---- 分类树 ----
 	let cats = $state([]);
@@ -47,7 +47,7 @@
 	let products = $state([]);
 	let total = $state(0);
 	let page = $state(1);
-	let pageSize = $state(100);
+	let pageSize = $state(200);
 	let pages = $derived(Math.max(1, Math.ceil(total / pageSize)));
 	let listError = $state('');
 	let listLoading = $state(false);

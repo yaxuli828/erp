@@ -32,8 +32,7 @@
 
 	// ---- 分页 ----
 	let page = $state(1);
-	let pageSize = $state(20);
-	const PAGE_SIZES = [20, 50, 100];
+	let pageSize = $state(200);
 	const totalPages = $derived(Math.max(1, Math.ceil(filteredCats.length / pageSize)));
 	const pagedCats = $derived(filteredCats.slice((page - 1) * pageSize, page * pageSize));
 	// 数据变短（删除/搜索）时钳制页码，防止停在越界页显示空白
@@ -338,7 +337,7 @@
 	</div>
 </div>
 
-<Pager bind:page bind:pageSize total={filteredCats.length} pageSizes={PAGE_SIZES} />
+<Pager bind:page bind:pageSize total={filteredCats.length} />
 
 {#if showImport}
 	<ImportModal
