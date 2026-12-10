@@ -231,7 +231,9 @@ async fn update(
     if dup.is_some() {
         return Err(AppError::BadRequest(format!("单位 {name} 已存在")));
     }
-    let used: Option<(i64,)> = sqlx::query_as("SELECT id FROM products WHERE unit = ? LIMIT 1 FOR UPDATE")
+    // 占用检查只读不加锁：单位行锁已串行化"引用该单位的商品写入"（商品创建/编辑锁单位行），
+    // 商品行锁多余且与 products 更新（分类→单位→商品行）形成锁序反转死锁环（H1）
+    let used: Option<(i64,)> = sqlx::query_as("SELECT id FROM products WHERE unit = ? LIMIT 1")
         .bind(&cur_name)
         .fetch_optional(&mut *tx)
         .await?;
@@ -287,7 +289,8 @@ async fn remove(
     if cur_source == "system" {
         return Err(AppError::Forbidden("系统内置单位不可删除".into()));
     }
-    let used: Option<(i64,)> = sqlx::query_as("SELECT id FROM products WHERE unit = ? LIMIT 1 FOR UPDATE")
+    // 占用检查只读不加锁：单位行锁已串行化"引用该单位的商品写入"，商品行锁多余且是死锁环一环（H1）
+    let used: Option<(i64,)> = sqlx::query_as("SELECT id FROM products WHERE unit = ? LIMIT 1")
         .bind(&cur_name)
         .fetch_optional(&mut *tx)
         .await?;

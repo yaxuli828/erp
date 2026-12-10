@@ -127,6 +127,31 @@ async fn validate_unit_chain(
     if units.is_empty() {
         return Err(AppError::BadRequest("请至少配置一级多单位转换".into()));
     }
+    // 先收集整条链涉及的全部单位（基本单位 + 各级目标单位），去重后按名称排序统一加锁。
+    // 锁序确定性是防死锁环的关键：两条单位顺序相反的链（甲→乙→丙 与 丙→乙→甲）若按链序
+    // 逐个加锁会形成"持乙等丙 / 持丙等乙"的环；统一排序后任意事务对同一单位集合的加锁
+    // 顺序一致，与 units 改名/删除（锁单位行）及其他商品链均不会互等。
+    let mut all_units: Vec<String> = vec![base_unit.to_string()];
+    for u in units {
+        let to = u.to_unit.trim().to_string();
+        if !all_units.contains(&to) {
+            all_units.push(to);
+        }
+    }
+    all_units.sort();
+    let mut locked_types: std::collections::HashMap<String, String> =
+        std::collections::HashMap::new();
+    for name in &all_units {
+        let row: Option<(String,)> =
+            sqlx::query_as("SELECT unit_type FROM units WHERE name = ? FOR UPDATE")
+                .bind(name)
+                .fetch_optional(&mut **tx)
+                .await?;
+        let (unit_type,) = row.ok_or_else(|| {
+            AppError::BadRequest(format!("单位「{name}」不存在，请先在单位维护中添加"))
+        })?;
+        locked_types.insert(name.clone(), unit_type);
+    }
     let mut out: Vec<UnitChainRow> = Vec::new();
     let mut used: std::collections::HashSet<String> = std::collections::HashSet::new();
     used.insert(base_unit.to_string());
@@ -144,27 +169,15 @@ async fn validate_unit_chain(
                 "转换链中单位「{to}」重复"
             )));
         }
-        // 源/目标单位须存在并锁定（首级源为基本单位，调用方已锁过，重复加锁幂等）
-        let from_row: Option<(String,)> =
-            sqlx::query_as("SELECT unit_type FROM units WHERE name = ? FOR UPDATE")
-                .bind(prev_to.as_str())
-                .fetch_optional(&mut **tx)
-                .await?;
-        let (from_type,) = from_row.ok_or_else(|| {
-            AppError::BadRequest(format!(
-                "单位「{prev_to}」不存在，请先在单位维护中添加"
-            ))
-        })?;
-        let to_row: Option<(String,)> =
-            sqlx::query_as("SELECT unit_type FROM units WHERE name = ? FOR UPDATE")
-                .bind(to)
-                .fetch_optional(&mut **tx)
-                .await?;
-        let (to_type,) = to_row.ok_or_else(|| {
-            AppError::BadRequest(format!(
-                "单位「{to}」不存在，请先在单位维护中添加"
-            ))
-        })?;
+        // 源/目标单位已在上方排序锁阶段统一加锁并校验存在，这里直接读锁内快照的类型
+        let from_type = locked_types
+            .get(prev_to.as_str())
+            .ok_or_else(|| AppError::BadRequest("转换链单位状态异常".into()))?
+            .clone();
+        let to_type = locked_types
+            .get(to)
+            .ok_or_else(|| AppError::BadRequest("转换链单位状态异常".into()))?
+            .clone();
 
         let (qty, gross, tare, net) = if product_type == "weight" && i == 0 {
             // 计重商品首级：计重→计数，输入毛重/皮重，净重自动算

@@ -162,3 +162,63 @@ async fn system_unit_delete_403() {
     let (st, v) = call(&app, "DELETE", &format!("/api/units/{id}"), Some(&token), Value::Null).await;
     assert_eq!(st, StatusCode::FORBIDDEN, "删除系统内置单位应 403: {v}");
 }
+
+/// H1 回归：多单位链锁序确定化——两条单位顺序相反的转换链均可创建（排序锁防死锁环），
+/// 且链内容落库正确
+#[tokio::test]
+async fn unit_chain_lock_order() {
+    let db = pool().await;
+
+    // ---- 清理旧 fixture ----
+    sqlx::query("DELETE FROM product_units WHERE from_unit LIKE 't\\_链%' OR to_unit LIKE 't\\_链%'").execute(&db).await.unwrap();
+    sqlx::query("DELETE FROM products WHERE name LIKE 't\\_链%'").execute(&db).await.unwrap();
+    sqlx::query("DELETE FROM units WHERE name LIKE 't\\_链%'").execute(&db).await.unwrap();
+    sqlx::query("DELETE FROM categories WHERE name LIKE 't\\_链%'").execute(&db).await.unwrap();
+
+    // ---- fixture：三级分类 + 计数单位 链甲/链乙/链丙 ----
+    sqlx::query("INSERT INTO units (name, unit_type, source, alias, created_by, updated_by) VALUES ('t_链甲', 'count', 'custom', 't_链甲', 'test', 'test'), ('t_链乙', 'count', 'custom', 't_链乙', 'test', 'test'), ('t_链丙', 'count', 'custom', 't_链丙', 'test', 'test')")
+        .execute(&db).await.unwrap();
+    sqlx::query("INSERT INTO categories (name, level, parent_id, created_by, updated_by) VALUES ('t_链分类', 1, NULL, 'test', 'test')")
+        .execute(&db).await.unwrap();
+    let (c1,): (i64,) = sqlx::query_as("SELECT id FROM categories WHERE name = 't_链分类'").fetch_one(&db).await.unwrap();
+    sqlx::query("INSERT INTO categories (name, level, parent_id, created_by, updated_by) VALUES ('t_链二级', 2, ?, 'test', 'test')")
+        .bind(c1).execute(&db).await.unwrap();
+    let (c2,): (i64,) = sqlx::query_as("SELECT id FROM categories WHERE name = 't_链二级'").fetch_one(&db).await.unwrap();
+    sqlx::query("INSERT INTO categories (name, level, parent_id, created_by, updated_by) VALUES ('t_链三级', 3, ?, 'test', 'test')")
+        .bind(c2).execute(&db).await.unwrap();
+    let (c3,): (i64,) = sqlx::query_as("SELECT id FROM categories WHERE name = 't_链三级'").fetch_one(&db).await.unwrap();
+
+    let app = build_router(AppState { db: db.clone() });
+    let token = admin_token(&app, &db, "t_def_admin_chain").await;
+
+    // ---- 两条单位顺序相反的转换链商品 ----
+    let (st, v) = call(&app, "POST", "/api/products", Some(&token),
+        json!({"name": "t_链品A", "category_id": c3, "product_type": "count", "unit": "t_链甲",
+               "multi_unit": true, "units": [{"to_unit": "t_链乙", "qty": 2}, {"to_unit": "t_链丙", "qty": 3}]})).await;
+    assert_eq!(st, StatusCode::OK, "链A 甲→乙→丙 应创建成功: {v}");
+    let pa = v["id"].as_i64().unwrap();
+    let (st, v) = call(&app, "POST", "/api/products", Some(&token),
+        json!({"name": "t_链品B", "category_id": c3, "product_type": "count", "unit": "t_链丙",
+               "multi_unit": true, "units": [{"to_unit": "t_链乙", "qty": 2}, {"to_unit": "t_链甲", "qty": 3}]})).await;
+    assert_eq!(st, StatusCode::OK, "链B 丙→乙→甲 应创建成功: {v}");
+    let pb = v["id"].as_i64().unwrap();
+
+    // ---- 链内容落库正确 ----
+    let rows: Vec<(String, String, f64)> = sqlx::query_as(
+        "SELECT from_unit, to_unit, qty FROM product_units WHERE product_id = ? ORDER BY sort_order")
+        .bind(pa).fetch_all(&db).await.unwrap();
+    assert_eq!(rows.len(), 2, "链A 应有 2 级");
+    assert_eq!((rows[0].0.as_str(), rows[0].1.as_str()), ("t_链甲", "t_链乙"));
+    assert_eq!((rows[1].0.as_str(), rows[1].1.as_str()), ("t_链乙", "t_链丙"));
+    let rows: Vec<(String, String, f64)> = sqlx::query_as(
+        "SELECT from_unit, to_unit, qty FROM product_units WHERE product_id = ? ORDER BY sort_order")
+        .bind(pb).fetch_all(&db).await.unwrap();
+    assert_eq!(rows.len(), 2, "链B 应有 2 级");
+    assert_eq!((rows[0].0.as_str(), rows[0].1.as_str()), ("t_链丙", "t_链乙"));
+
+    // ---- 清理 fixture ----
+    sqlx::query("DELETE FROM product_units WHERE from_unit LIKE 't\\_链%' OR to_unit LIKE 't\\_链%'").execute(&db).await.unwrap();
+    sqlx::query("DELETE FROM products WHERE name LIKE 't\\_链%'").execute(&db).await.unwrap();
+    sqlx::query("DELETE FROM units WHERE name LIKE 't\\_链%'").execute(&db).await.unwrap();
+    sqlx::query("DELETE FROM categories WHERE name LIKE 't\\_链%'").execute(&db).await.unwrap();
+}
