@@ -266,8 +266,8 @@ async fn list(
     let mut binds: Vec<String> = Vec::new();
     // q 先 trim 再判空（与 units type / products q 同口径）：纯空格视为不过滤
     if let Some(q) = f.q.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
-        clauses.push("t.name LIKE ?");
-        binds.push(format!("%{q}%"));
+        clauses.push("t.name LIKE ? ESCAPE '\\\\'");
+        binds.push(format!("%{}%", crate::routes::escape_like(q)));
     }
     if scope == "own" {
         clauses.push("t.created_by = ?");
@@ -542,9 +542,9 @@ async fn bound_products(
     let mut clauses: Vec<&str> = Vec::new();
     let mut binds: Vec<String> = Vec::new();
     if let Some(q) = f.q.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
-        // 与 products 列表同口径：名称 / 编码 / 规格 模糊
-        clauses.push("(p.name LIKE ? OR p.code LIKE ? OR p.spec LIKE ?)");
-        let like = format!("%{q}%");
+        // 与 products 列表同口径：名称 / 编码 / 规格 模糊；搜索词转义 LIKE 通配符
+        clauses.push("(p.name LIKE ? ESCAPE '\\\\' OR p.code LIKE ? ESCAPE '\\\\' OR p.spec LIKE ? ESCAPE '\\\\')");
+        let like = format!("%{}%", crate::routes::escape_like(q));
         binds.push(like.clone());
         binds.push(like.clone());
         binds.push(like);

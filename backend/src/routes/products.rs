@@ -350,7 +350,8 @@ async fn list(
         .filter(|s| !s.is_empty())
         .map(str::to_string);
     if qtext.is_some() {
-        base.push_str(" AND (p.name LIKE ? OR p.spec LIKE ? OR EXISTS (SELECT 1 FROM product_barcodes pb WHERE pb.product_id = p.id AND pb.barcode LIKE ?))");
+        // 搜索词转义 LIKE 通配符：用户输入的 % / _ 按字面匹配
+        base.push_str(" AND (p.name LIKE ? ESCAPE '\\\\' OR p.spec LIKE ? ESCAPE '\\\\' OR EXISTS (SELECT 1 FROM product_barcodes pb WHERE pb.product_id = p.id AND pb.barcode LIKE ? ESCAPE '\\\\'))");
     }
 
     // 给查询按过滤器追加绑定参数（count / 列表查询共用）
@@ -362,7 +363,7 @@ async fn list(
                 q = q.bind(cid).bind(cid).bind(cid);
             }
             if let Some(t) = &qtext {
-                let like = format!("%{t}%");
+                let like = format!("%{}%", crate::routes::escape_like(t));
                 q = q.bind(like.clone()).bind(like.clone()).bind(like);
             }
             q
@@ -430,23 +431,22 @@ async fn create(
     let bc_list = normalize_barcodes(p.barcode.clone(), p.barcodes.clone())?;
     check_barcodes_unique(&state, &bc_list, 0).await?;
 
-    // 商品编码：SP + 10 位序号，经 product_code_seq 行锁原子取号（避免并发下 MAX+1 重复）
-    let mut conn = state.db.acquire().await?;
-    sqlx::query("UPDATE product_code_seq SET n = LAST_INSERT_ID(n + 1) WHERE id = 1")
-        .execute(&mut *conn)
-        .await?;
-    let (n,): (i64,) = sqlx::query_as("SELECT CAST(LAST_INSERT_ID() AS SIGNED)")
-        .fetch_one(&mut *conn)
-        .await?;
-    drop(conn);
-    let code = format!("SP{:010}", n);
-
     let id = {
         // 商品与条码在同一事务写入，避免半截数据；条码唯一键冲突映射为 400。
         // 分类/单位存在性检查与写入同事务且被引用行 FOR UPDATE：
         // 与"删除分类、单位改名/删除"（均锁被引用行）串行化，
         // 防止检查通过后被引用对象被并发修改/删除产生悬空引用
         let mut tx = state.db.begin().await?;
+        // 商品编码：SP + 10 位序号，经 product_code_seq 行锁原子取号（避免并发下 MAX+1 重复）。
+        // 取号在事务内执行：事务失败回滚时序号已耗（LAST_INSERT_ID 不可回退），接受跳号——
+        // 编码只要求唯一递增，跳号无业务影响
+        sqlx::query("UPDATE product_code_seq SET n = LAST_INSERT_ID(n + 1) WHERE id = 1")
+            .execute(&mut *tx)
+            .await?;
+        let (n,): (i64,) = sqlx::query_as("SELECT CAST(LAST_INSERT_ID() AS SIGNED)")
+            .fetch_one(&mut *tx)
+            .await?;
+        let code = format!("SP{n:010}");
         let cat: Option<(i64,)> = sqlx::query_as("SELECT id FROM categories WHERE id = ? AND level = 3 FOR UPDATE")
             .bind(p.category_id)
             .fetch_optional(&mut *tx)
@@ -740,13 +740,16 @@ async fn remove(
     if row.is_none() {
         return Err(AppError::NotFound("商品不存在".into()));
     }
+    // 条码与商品在同一事务删除：避免"删条码成功、删商品失败"留下孤儿条码占唯一键
+    let mut tx = state.db.begin().await?;
     sqlx::query("DELETE FROM product_barcodes WHERE product_id = ?")
         .bind(id)
-        .execute(&state.db)
+        .execute(&mut *tx)
         .await?;
     sqlx::query("DELETE FROM products WHERE id = ?")
         .bind(id)
-        .execute(&state.db)
+        .execute(&mut *tx)
         .await?;
+    tx.commit().await?;
     Ok(axum::http::StatusCode::NO_CONTENT)
 }

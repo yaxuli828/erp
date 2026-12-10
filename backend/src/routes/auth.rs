@@ -148,11 +148,9 @@ async fn register(
         release_bootstrap_lock(&mut conn).await;
         return Err(AppError::BadRequest(format!("显示名最长 {DISPLAY_NAME_MAX} 位")));
     }
-    // 密码口径与 users.rs check_password_len 一致：trim 后至少 6 位、
-    // 原始串不超过 72 字节（bcrypt 在 72 字节处截断）。
-    // 若不 trim，"ab    "（6 字符）可注册成功，同密码在用户维护却会被 400 拒绝
-    let pw = payload.password.trim();
-    if pw.len() < 6 || payload.password.len() > PASSWORD_MAX {
+    // 密码口径与 users.rs check_password_len 一致：按原始串字符数判 6–72
+    // （校验与哈希同用原始串，不因 trim 产生"看似通过却登录失败"的歧义）
+    if payload.password.chars().count() < 6 || payload.password.chars().count() > PASSWORD_MAX {
         release_bootstrap_lock(&mut conn).await;
         return Err(AppError::BadRequest("密码长度须在 6–72 位之间".into()));
     }

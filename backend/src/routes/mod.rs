@@ -41,6 +41,15 @@ pub fn is_deadlock(e: &sqlx::Error) -> bool {
     matches!(mysql_number(e), Some(1213) | Some(1205))
 }
 
+/// LIKE 通配符转义：把用户搜索词中的 `\` `%` `_` 转义为字面量。
+/// 用法：SQL 写 `LIKE ? ESCAPE '\\'`，绑定值传 `format!("%{}%", escape_like(q))`。
+/// 注意：ESCAPE 子句里的 '\\' 在 MySQL 字符串字面量中表示单个反斜杠转义符。
+pub fn escape_like(s: &str) -> String {
+    s.replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_")
+}
+
 /// 管理员变更互斥锁的锁名
 pub const ADMIN_LOCK_KEY: &str = "erp_admin_change";
 

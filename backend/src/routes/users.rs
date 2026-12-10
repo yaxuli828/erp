@@ -14,9 +14,11 @@ const USERNAME_MAX: usize = 64;
 const DISPLAY_NAME_MAX: usize = 64;
 const PASSWORD_MAX: usize = 72; // bcrypt 超过 72 字节会被静默截断，明确拒绝
 
-/// 密码长度校验：至少 6 位且不超过 72 字节
+/// 密码长度校验：按原始串（不 trim）字符数判 6–72。
+/// 校验与哈希必须同口径——若校验 trim 而哈希原始串，"ab    " 类密码会出现
+/// "校验看似通过/拒绝但登录行为不一致"的歧义；统一按原始串计字符。
 fn check_password_len(pw: &str) -> AppResult<()> {
-    if pw.trim().len() < 6 || pw.len() > PASSWORD_MAX {
+    if pw.chars().count() < 6 || pw.chars().count() > PASSWORD_MAX {
         return Err(AppError::BadRequest("密码长度须在 6–72 位之间".into()));
     }
     Ok(())
@@ -432,7 +434,7 @@ async fn create(
             None => return Err(AppError::BadRequest(format!("角色 {rid} 不存在"))),
         }
     }
-    let legacy_role = if role_codes.iter().any(|c| c == "admin") {
+    let legacy_role = if role_codes.iter().any(|c| c.eq_ignore_ascii_case("admin")) {
         "admin"
     } else {
         "operator"
@@ -568,7 +570,7 @@ async fn update(
             .bind(id)
             .fetch_optional(&mut *tx)
             .await?;
-            if had_admin.is_some() && !role_codes.iter().any(|c| c == "admin") {
+            if had_admin.is_some() && !role_codes.iter().any(|c| c.eq_ignore_ascii_case("admin")) {
                 if id == auth.id {
                     return Err(AppError::BadRequest("不能取消自己的管理员角色".into()));
                 }
@@ -605,7 +607,7 @@ async fn update(
                 }
             }
             // 同步 legacy role 列（在同一事务连接上查，读到的是本次修改后的角色）
-            let has_admin = role_codes.iter().any(|c| c == "admin");
+            let has_admin = role_codes.iter().any(|c| c.eq_ignore_ascii_case("admin"));
             sqlx::query("UPDATE users SET role = ? WHERE id = ?")
                 .bind(if has_admin { "admin" } else { "operator" })
                 .bind(id)

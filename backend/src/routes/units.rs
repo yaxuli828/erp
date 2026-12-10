@@ -129,7 +129,8 @@ async fn create(
     Json(p): Json<UnitInput>,
 ) -> AppResult<Json<Unit>> {
     crate::routes::rbac::require_perm(&auth, &state.db, "btn:units:create").await?;
-    if p.unit_type.as_deref().is_some_and(|t| t != "count") {
+    // trim 后比较：前端/导入可能带空白，" count " 语义上就是计数单位
+    if p.unit_type.as_deref().is_some_and(|t| t.trim() != "count") {
         return Err(AppError::BadRequest("计重单位由系统内置，不可新增".into()));
     }
     let name = p.name.trim().to_string();

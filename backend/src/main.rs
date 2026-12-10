@@ -7,11 +7,21 @@ use tracing_subscriber::EnvFilter;
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     dotenvy::dotenv().ok();
 
-    // 生产环境必须配置非默认 JWT 密钥，否则拒绝启动
-    if std::env::var("ERP_ENV").as_deref() == Ok("production") {
+    // 生产环境守卫：ERP_ENV 大小写不敏感、兼容 production/prod；
+    // 必须配置非默认 JWT_SECRET 与 CORS_ORIGIN，否则拒绝启动（避免裸奔上线）
+    let is_production = std::env::var("ERP_ENV")
+        .map(|v| v.eq_ignore_ascii_case("production") || v.eq_ignore_ascii_case("prod"))
+        .unwrap_or(false);
+    if is_production {
         let secret = std::env::var("JWT_SECRET").unwrap_or_default();
         if secret.is_empty() || secret == "dev-secret-change-me" {
             eprintln!("致命错误：ERP_ENV=production 时必须设置非默认的 JWT_SECRET");
+            std::process::exit(1);
+        }
+        // 生产环境未配置 CORS_ORIGIN 会退回 Any（允许任意源），视为配置错误拒启。
+        // 配置方法：设置 CORS_ORIGIN=https://your-domain（多个用逗号分隔）
+        if std::env::var("CORS_ORIGIN").map(|v| v.trim().is_empty()).unwrap_or(true) {
+            eprintln!("致命错误：ERP_ENV=production 时必须配置 CORS_ORIGIN（如 CORS_ORIGIN=https://your-domain，多个用逗号分隔）");
             std::process::exit(1);
         }
     }

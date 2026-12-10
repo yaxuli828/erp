@@ -261,26 +261,30 @@ async fn delete_role(
     Path(id): Path<i64>,
 ) -> AppResult<axum::http::StatusCode> {
     require_perm(&auth, &state.db, "btn:permission:delete").await?;
-    let row = get_role(&state.db, id).await?;
+    // 单事务：角色读取、系统角色守卫、用户引用检查与删除原子化，
+    // 防止"检查通过→并发分配用户→删除"竞态留下悬空 user_roles
+    let mut tx = state.db.begin().await?;
+    let row = get_role_tx(&mut tx, id).await?;
     if row.is_system {
         return Err(AppError::Forbidden("系统内置角色不可删除".into()));
     }
-    // 角色被用户引用时禁止删除
-    let used: Option<(i64,)> = sqlx::query_as("SELECT id FROM user_roles WHERE role_id = ? LIMIT 1")
+    // 角色被用户引用时禁止删除（与删除同一事务，锁住引用检查窗口）
+    let used: Option<(i64,)> = sqlx::query_as("SELECT id FROM user_roles WHERE role_id = ? LIMIT 1 FOR UPDATE")
         .bind(id)
-        .fetch_optional(&state.db)
+        .fetch_optional(&mut *tx)
         .await?;
     if used.is_some() {
         return Err(AppError::BadRequest("该角色已分配给用户，请先解除分配".into()));
     }
     sqlx::query("DELETE FROM role_permissions WHERE role_id = ?")
         .bind(id)
-        .execute(&state.db)
+        .execute(&mut *tx)
         .await?;
     sqlx::query("DELETE FROM roles WHERE id = ?")
         .bind(id)
-        .execute(&state.db)
+        .execute(&mut *tx)
         .await?;
+    tx.commit().await?;
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
@@ -348,7 +352,7 @@ async fn set_role_perms(
         if s == "none" {
             continue;
         }
-        sqlx::query(
+        let res = sqlx::query(
             "INSERT INTO role_permissions (role_id, permission_id, state)
              SELECT ?, id, ? FROM permissions WHERE code = ?",
         )
@@ -356,7 +360,14 @@ async fn set_role_perms(
         .bind(s)
         .bind(c)
         .execute(&mut *tx)
-        .await?;
+        .await;
+        // 角色在并发窗口被删除（或权限编码失效）触发外键 1452：映射 400 而非 500
+        if let Err(e) = res {
+            if crate::routes::is_fk_violation(&e) {
+                return Err(AppError::BadRequest("角色不存在或已被删除".into()));
+            }
+            return Err(e.into());
+        }
     }
     tx.commit().await?;
 
@@ -372,6 +383,23 @@ async fn get_role(db: &MySqlPool, id: i64) -> AppResult<RoleRow> {
     )
     .bind(id)
     .fetch_optional(db)
+    .await?
+    .ok_or_else(|| AppError::NotFound("角色不存在".into()))
+}
+
+/// 事务版 get_role：供 delete_role 在事务内读取角色（与后续删除原子）
+async fn get_role_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::mysql::MySql>,
+    id: i64,
+) -> AppResult<RoleRow> {
+    sqlx::query_as::<_, RoleRow>(
+        "SELECT id, code, name, remark, is_system, created_by, updated_by,
+                DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%s') AS created_at,
+                DATE_FORMAT(updated_at, '%Y-%m-%dT%H:%i:%s') AS updated_at
+         FROM roles WHERE id = ? FOR UPDATE",
+    )
+    .bind(id)
+    .fetch_optional(&mut **tx)
     .await?
     .ok_or_else(|| AppError::NotFound("角色不存在".into()))
 }
