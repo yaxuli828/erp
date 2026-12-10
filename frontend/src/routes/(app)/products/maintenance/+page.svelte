@@ -596,7 +596,7 @@
 									<input type="checkbox" bind:checked={editAlias} />
 									按别名显示单位
 								</label>
-								<label class="mu-switch mu-float">
+								<label class="mu-switch">
 									<input type="checkbox" bind:checked={editForm.multi_unit} />
 									开启多单位
 								</label>
@@ -650,7 +650,7 @@
 								<input type="checkbox" bind:checked={addAlias} />
 								按别名显示单位
 							</label>
-							<label class="mu-switch mu-float">
+							<label class="mu-switch">
 								<input type="checkbox" bind:checked={addForm.multi_unit} />
 								开启多单位
 							</label>
