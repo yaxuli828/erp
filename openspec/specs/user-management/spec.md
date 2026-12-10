@@ -20,6 +20,13 @@
 - **WHEN** 用户名已存在（唯一键 1062）
 - **THEN** 返回 400「已存在」
 
+### Requirement: 密码口径统一
+系统 SHALL 在注册/创建用户/修改密码/用户导入四处以同一口径校验密码：按**原始串**字符数（Unicode 码点）判 6–72，不 trim；校验与 bcrypt 哈希均用原始串，杜绝"校验 trim、哈希原始串"导致的同密码登录行为分叉。
+
+#### Scenario: 尾随空格密码
+- **WHEN** 以密码 `"secret "`（含尾随空格，7 字符）创建用户
+- **THEN** 创建成功，且用 `"secret "` 可登录、用 `"secret"` 登录 401
+
 ### Requirement: 更新用户与零管理员保护
 系统 SHALL 提供 `PUT /api/users/{id}`（门控 `btn:permission:update`）：可改显示名/密码/角色；取消 admin 角色时不能是自己（400），且系统必须保留至少一名 admin（400）；改密码触发 `token_version+1` 并写审计 `user.password`。
 

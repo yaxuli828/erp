@@ -66,8 +66,8 @@
 
 ## 已知风险与缺口（后续开发注意）
 
-1. **双后端镜像漂移**：`dev/api-server.js` 与 Rust 后端靠人工逐字段对齐（校验用 `[...s].length` 对齐 `chars().count()`），Rust 改动须手动同步 Node 版，无自动化契约校验。
-2. **契约测试缺口**：无 batch-templates 覆盖、无 RBAC 细粒度门控覆盖、契约测试只打 Node 实现不打 Rust。
+1. ~~**双后端镜像漂移**：`dev/api-server.js` 与 Rust 后端靠人工逐字段对齐，Rust 改动须手动同步 Node 版，无自动化契约校验。~~ **已缓解（2026-12-10 缺陷修复批次）**：Node 版已与 Rust 全量对齐（别名默认/错误文案/密码口径/422/分页严格整数/方法约束/bcrypt 异步/body 限体积/批次模版数据范围 404），契约测试补文案断言可拦截漂移；仍靠人工同步，无自动双端比对。
+2. ~~**契约测试缺口**：无 batch-templates 覆盖、无 RBAC 细粒度门控覆盖、契约测试只打 Node 实现不打 Rust。~~ **已部分缓解（2026-12-10）**：契约测试补 batch-templates 数据范围/RBAC own 范围/token 吊销/分页/convert/多单位/文案断言用例（`dev/tests/run-tests.mjs`）；Rust 侧由 `backend/tests/`（rbac.rs、defects.rs）集成测试覆盖；仍不做双端同请求比对。
 3. **无外键列**：categories.parent_id / products.category_id / products.unit 靠应用层 + 迁移 000029/000030 修数，新迁移涉及这些列须谨慎。
 4. **多单位条码未分级**：条码不关联包装单位（口径：主条码=基本单位、附加=一品多码），若未来要「每包装层级独立条码」需改表结构。
 5. **计重单位换算精度**：convert 保留 6 位小数，财务级精度场景需评估。

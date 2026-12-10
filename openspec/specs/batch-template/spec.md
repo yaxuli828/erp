@@ -13,6 +13,17 @@
 - **WHEN** 创建同名模版
 - **THEN** 返回 400
 
+### Requirement: 写接口数据范围校验
+系统 SHALL 在单模版读/写接口（`GET/PUT/DELETE /{id}`、`GET/PUT /{id}/products`）执行与列表一致的数据范围校验：scope=none 或 scope=own 且模版 `created_by` 非当前用户时返回 404「模版不存在」（不泄漏存在性）；admin（`data:batch_template:all` 或 admin 角色）恒可见。权限校验先于数据范围校验（403 优先于 404）。
+
+#### Scenario: own 范围访问他人模版
+- **WHEN** 仅授 `data:batch_template:own` 的用户 GET/PUT/DELETE 他人模版
+- **THEN** 返回 404「模版不存在」，不返回模版任何字段
+
+#### Scenario: none 范围写接口
+- **WHEN** 无 `data:batch_template:*` 范围权限（且非 admin）的用户调用写接口
+- **THEN** 返回 404「模版不存在」
+
 ### Requirement: 属性定义校验
 系统 SHALL 以 `validate_attrs` 校验属性：属性名 ≤64 且大小写归一去重；类型限 text/textarea/enum/image/video；enum ≥1 候选值；默认值 ≤255、image/video 禁默认值、enum 默认值须命中候选。
 
