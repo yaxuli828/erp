@@ -218,6 +218,37 @@ async fn insert_attrs(
 
 // ---------- 接口 ----------
 
+/// 由 (是否超管, 权限集合) 派生批次模版数据范围：all / own / none（与 units 同口径）
+fn bt_scope(is_admin: bool, perms: &[String]) -> &'static str {
+    if is_admin || perms.iter().any(|c| c == "data:batch_template:all") {
+        "all"
+    } else if perms.iter().any(|c| c == "data:batch_template:own") {
+        "own"
+    } else {
+        "none"
+    }
+}
+
+/// 数据范围校验：当前用户不可见该模版时返回 404（不泄漏存在性，与列表"看不到"语义一致）。
+/// scope=none 或 scope=own 且 created_by≠当前用户 → 404「模版不存在」。
+async fn ensure_visible(
+    db: &sqlx::mysql::MySqlPool,
+    auth: &AuthUser,
+    scope: &str,
+    template_id: i64,
+) -> AppResult<()> {
+    let (created_by,): (String,) =
+        sqlx::query_as("SELECT created_by FROM batch_templates WHERE id = ?")
+            .bind(template_id)
+            .fetch_optional(db)
+            .await?
+            .ok_or_else(|| AppError::NotFound("模版不存在".into()))?;
+    if scope == "none" || (scope == "own" && created_by != auth.username) {
+        return Err(AppError::NotFound("模版不存在".into()));
+    }
+    Ok(())
+}
+
 /// GET /api/batch-templates —— 模版列表（名称模糊搜索；page/page_size 可选分页）
 async fn list(
     auth: AuthUser,
@@ -227,13 +258,7 @@ async fn list(
     let (is_admin, perms) =
         crate::routes::rbac::require_perm_with(&auth, &state.db, "menu:batch_template").await?;
     // 数据权限：all=全部 / own=仅本人创建 / none=不可见（与 units 同口径）
-    let scope = if is_admin || perms.iter().any(|c| c == "data:batch_template:all") {
-        "all"
-    } else if perms.iter().any(|c| c == "data:batch_template:own") {
-        "own"
-    } else {
-        "none"
-    };
+    let scope = bt_scope(is_admin, &perms);
     if scope == "none" {
         return Ok(Json(json!([])));
     }
@@ -336,7 +361,10 @@ async fn get_one(
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> AppResult<Json<Value>> {
-    crate::routes::rbac::require_perm(&auth, &state.db, "menu:batch_template").await?;
+    let (_, perms) =
+        crate::routes::rbac::require_perm_with(&auth, &state.db, "menu:batch_template").await?;
+    // 数据范围：own/none 范围访问他人模版一律 404（H1 越权修复）
+    ensure_visible(&state.db, &auth, bt_scope(false, &perms), id).await?;
     let tpl: Option<(String, String, String, String, Option<String>, Option<String>)> =
         sqlx::query_as(
             "SELECT name, remark, created_by, updated_by,
@@ -400,18 +428,23 @@ async fn update(
     Path(id): Path<i64>,
     Json(p): Json<TemplateInput>,
 ) -> AppResult<Json<Value>> {
-    crate::routes::rbac::require_perm(&auth, &state.db, "btn:batch_template:update").await?;
+    let (_, perms) =
+        crate::routes::rbac::require_perm_with(&auth, &state.db, "btn:batch_template:update").await?;
     let (name, remark) = validate_template(&p)?;
     let attrs = validate_attrs(p.attrs.as_deref().unwrap_or(&[]))?;
 
     let mut tx = state.db.begin().await?;
     // 锁模版自身行：与并发更新/删除/绑定串行化，防止全量替换交错
-    let locked: Option<(i64,)> =
-        sqlx::query_as("SELECT id FROM batch_templates WHERE id = ? FOR UPDATE")
+    let locked: Option<(String,)> =
+        sqlx::query_as("SELECT created_by FROM batch_templates WHERE id = ? FOR UPDATE")
             .bind(id)
             .fetch_optional(&mut *tx)
             .await?;
-    if locked.is_none() {
+    let Some(locked) = locked else {
+        return Err(AppError::NotFound("模版不存在".into()));
+    };
+    // 数据范围：own/none 范围不允许改他人模版（404，不泄漏存在性）
+    if bt_scope(false, &perms) == "none" || (bt_scope(false, &perms) == "own" && locked.0 != auth.username) {
         return Err(AppError::NotFound("模版不存在".into()));
     }
     // 改名查重（ci 排序规则下 = 大小写不敏感）
@@ -452,15 +485,20 @@ async fn remove(
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> AppResult<axum::http::StatusCode> {
-    crate::routes::rbac::require_perm(&auth, &state.db, "btn:batch_template:delete").await?;
+    let (_, perms) =
+        crate::routes::rbac::require_perm_with(&auth, &state.db, "btn:batch_template:delete").await?;
     let mut tx = state.db.begin().await?;
     // 锁模版自身行：与绑定操作串行化，防止"检查通过→并发绑定→删除"窗口
-    let locked: Option<(i64,)> =
-        sqlx::query_as("SELECT id FROM batch_templates WHERE id = ? FOR UPDATE")
+    let locked: Option<(String,)> =
+        sqlx::query_as("SELECT created_by FROM batch_templates WHERE id = ? FOR UPDATE")
             .bind(id)
             .fetch_optional(&mut *tx)
             .await?;
-    if locked.is_none() {
+    let Some(locked) = locked else {
+        return Err(AppError::NotFound("模版不存在".into()));
+    };
+    // 数据范围：own/none 范围不允许删他人模版（404，不泄漏存在性）
+    if bt_scope(false, &perms) == "none" || (bt_scope(false, &perms) == "own" && locked.0 != auth.username) {
         return Err(AppError::NotFound("模版不存在".into()));
     }
     let bound: (i64,) =
@@ -489,7 +527,10 @@ async fn bound_products(
     Path(id): Path<i64>,
     Query(f): Query<ListQuery>,
 ) -> AppResult<Json<Value>> {
-    crate::routes::rbac::require_perm(&auth, &state.db, "menu:batch_template").await?;
+    let (_, perms) =
+        crate::routes::rbac::require_perm_with(&auth, &state.db, "menu:batch_template").await?;
+    // 数据范围：own/none 范围访问他人模版一律 404（H1 越权修复）
+    ensure_visible(&state.db, &auth, bt_scope(false, &perms), id).await?;
     let exists: Option<(i64,)> =
         sqlx::query_as("SELECT id FROM batch_templates WHERE id = ?")
             .bind(id)
@@ -561,7 +602,8 @@ async fn set_products(
     Path(id): Path<i64>,
     Json(p): Json<BindInput>,
 ) -> AppResult<Json<Value>> {
-    crate::routes::rbac::require_perm(&auth, &state.db, "btn:batch_template:bind").await?;
+    let (_, perms) =
+        crate::routes::rbac::require_perm_with(&auth, &state.db, "btn:batch_template:bind").await?;
     if p.product_ids.iter().any(|x| *x <= 0) {
         return Err(AppError::BadRequest("product_ids 含非法 id".into()));
     }
@@ -576,12 +618,16 @@ async fn set_products(
 
     let mut tx = state.db.begin().await?;
     // 锁模版自身行：与删除保护（锁模版行 COUNT 后删）及并发绑定串行化
-    let locked: Option<(i64,)> =
-        sqlx::query_as("SELECT id FROM batch_templates WHERE id = ? FOR UPDATE")
+    let locked: Option<(String,)> =
+        sqlx::query_as("SELECT created_by FROM batch_templates WHERE id = ? FOR UPDATE")
             .bind(id)
             .fetch_optional(&mut *tx)
             .await?;
-    if locked.is_none() {
+    let Some(locked) = locked else {
+        return Err(AppError::NotFound("模版不存在".into()));
+    };
+    // 数据范围：own/none 范围不允许绑定他人模版（404，不泄漏存在性）
+    if bt_scope(false, &perms) == "none" || (bt_scope(false, &perms) == "own" && locked.0 != auth.username) {
         return Err(AppError::NotFound("模版不存在".into()));
     }
 

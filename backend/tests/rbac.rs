@@ -238,3 +238,104 @@ async fn token_revoke_paging_and_import() {
         .execute(&db).await.unwrap();
     sqlx::query("DELETE FROM users WHERE username LIKE 't\\_rev%'").execute(&db).await.unwrap();
 }
+
+/// H1 回归：批次模版数据范围——own 范围用户对他人模版的一切访问（GET/PUT/DELETE）必须 404
+#[tokio::test]
+async fn batch_template_own_scope() {
+    let db = pool().await;
+
+    // ---- 清理旧 fixture ----
+    sqlx::query("DELETE FROM batch_templates WHERE name LIKE 't\\_bt\\_%'").execute(&db).await.unwrap();
+    sqlx::query("DELETE rp FROM role_permissions rp JOIN roles r ON r.id = rp.role_id WHERE r.code LIKE 't\\_bt\\_%'")
+        .execute(&db).await.unwrap();
+    sqlx::query("DELETE ur FROM user_roles ur JOIN users u ON u.id = ur.user_id WHERE u.username LIKE 't\\_bt\\_%'")
+        .execute(&db).await.unwrap();
+    sqlx::query("DELETE FROM users WHERE username LIKE 't\\_bt\\_%'").execute(&db).await.unwrap();
+    sqlx::query("DELETE FROM roles WHERE code LIKE 't\\_bt\\_%'").execute(&db).await.unwrap();
+
+    // ---- fixture：角色 A（增改删 + own 范围）与角色 B（有按钮权限但无数据范围 = none），用户各一名 ----
+    sqlx::query("INSERT INTO roles (code, name, remark) VALUES ('t_bt_a', '测试批次A', ''), ('t_bt_b', '测试批次B', '')")
+        .execute(&db).await.unwrap();
+    sqlx::query(
+        "INSERT INTO role_permissions (role_id, permission_id)
+         SELECT r.id, p.id FROM roles r JOIN permissions p
+         ON p.code IN ('menu:batch_template', 'btn:batch_template:create', 'btn:batch_template:update',
+                       'btn:batch_template:delete', 'data:batch_template:own')
+         WHERE r.code = 't_bt_a'",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO role_permissions (role_id, permission_id)
+         SELECT r.id, p.id FROM roles r JOIN permissions p
+         ON p.code IN ('menu:batch_template', 'btn:batch_template:update', 'btn:batch_template:delete',
+                       'btn:batch_template:bind')
+         WHERE r.code = 't_bt_b'",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO users (username, password_hash, display_name, role, created_by, updated_by) VALUES ('t_bt_a1', ?, '批次测试A', 'operator', 'test', 'test'), ('t_bt_b1', ?, '批次测试B', 'operator', 'test', 'test')")
+        .bind(PW_HASH).bind(PW_HASH).execute(&db).await.unwrap();
+    for (uname, rcode) in [("t_bt_a1", "t_bt_a"), ("t_bt_b1", "t_bt_b")] {
+        let (uid,): (i64,) = sqlx::query_as("SELECT id FROM users WHERE username = ?").bind(uname).fetch_one(&db).await.unwrap();
+        let (rid,): (i64,) = sqlx::query_as("SELECT id FROM roles WHERE code = ?").bind(rcode).fetch_one(&db).await.unwrap();
+        sqlx::query("INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)").bind(uid).bind(rid).execute(&db).await.unwrap();
+    }
+
+    let app = build_router(AppState { db: db.clone() });
+    let mut tokens = std::collections::HashMap::new();
+    for uname in ["t_bt_a1", "t_bt_b1"] {
+        let (st, v) = call(&app, "POST", "/api/auth/login", None,
+            json!({"username": uname, "password": PW})).await;
+        assert_eq!(st, StatusCode::OK, "{uname} 登录应成功: {v}");
+        tokens.insert(uname, v["token"].as_str().unwrap().to_string());
+    }
+    let a = &tokens["t_bt_a1"];
+    let b = &tokens["t_bt_b1"];
+
+    // ---- A 创建模版 T1 / T2（T2 用于验证 B 的 DELETE 路径，A 自身删除放最后） ----
+    let (st, v) = call(&app, "POST", "/api/batch-templates", Some(a),
+        json!({"name": "t_bt_tpl_1"})).await;
+    assert_eq!(st, StatusCode::OK, "A 创建模版应成功: {v}");
+    let t1 = v["id"].as_i64().unwrap();
+    let (st, v) = call(&app, "POST", "/api/batch-templates", Some(a),
+        json!({"name": "t_bt_tpl_2"})).await;
+    assert_eq!(st, StatusCode::OK, "A 创建模版2应成功: {v}");
+    let t2 = v["id"].as_i64().unwrap();
+
+    // ---- B（none 范围）对 T1 的 GET/PUT/DELETE 均 404 ----
+    let (st, v) = call(&app, "GET", &format!("/api/batch-templates/{t1}"), Some(b), Value::Null).await;
+    assert_eq!(st, StatusCode::NOT_FOUND, "B GET 他人模版应 404: {v}");
+    let (st, v) = call(&app, "PUT", &format!("/api/batch-templates/{t1}"), Some(b),
+        json!({"name": "t_bt_tpl_1_hack"})).await;
+    assert_eq!(st, StatusCode::NOT_FOUND, "B PUT 他人模版应 404: {v}");
+    let (st, _) = call(&app, "GET", &format!("/api/batch-templates/{t1}/products"), Some(b), Value::Null).await;
+    assert_eq!(st, StatusCode::NOT_FOUND, "B 读他人模版候选商品应 404");
+    let (st, v) = call(&app, "PUT", &format!("/api/batch-templates/{t2}/products"), Some(b),
+        json!({"product_ids": []})).await;
+    assert_eq!(st, StatusCode::NOT_FOUND, "B 写他人模版绑定应 404: {v}");
+    let (st, _) = call(&app, "DELETE", &format!("/api/batch-templates/{t2}"), Some(b), Value::Null).await;
+    assert_eq!(st, StatusCode::NOT_FOUND, "B DELETE 他人模版应 404");
+
+    // ---- A 对自建模版 PUT 成功；GET 详情正常 ----
+    let (st, v) = call(&app, "PUT", &format!("/api/batch-templates/{t1}"), Some(a),
+        json!({"name": "t_bt_tpl_1", "attrs": [{"name": "颜色", "attr_type": "text"}]})).await;
+    assert_eq!(st, StatusCode::OK, "A 更新自建模版应成功: {v}");
+    let (st, _) = call(&app, "GET", &format!("/api/batch-templates/{t1}"), Some(a), Value::Null).await;
+    assert_eq!(st, StatusCode::OK, "A 读自建模版应成功");
+
+    // ---- A DELETE 自建模版成功 ----
+    let (st, _) = call(&app, "DELETE", &format!("/api/batch-templates/{t2}"), Some(a), Value::Null).await;
+    assert_eq!(st, StatusCode::NO_CONTENT, "A 删除自建模版应成功");
+
+    // ---- 清理 fixture ----
+    sqlx::query("DELETE FROM batch_templates WHERE name LIKE 't\\_bt\\_%'").execute(&db).await.unwrap();
+    sqlx::query("DELETE ur FROM user_roles ur JOIN users u ON u.id = ur.user_id WHERE u.username LIKE 't\\_bt\\_%'")
+        .execute(&db).await.unwrap();
+    sqlx::query("DELETE FROM users WHERE username LIKE 't\\_bt\\_%'").execute(&db).await.unwrap();
+    sqlx::query("DELETE rp FROM role_permissions rp JOIN roles r ON r.id = rp.role_id WHERE r.code LIKE 't\\_bt\\_%'")
+        .execute(&db).await.unwrap();
+    sqlx::query("DELETE FROM roles WHERE code LIKE 't\\_bt\\_%'").execute(&db).await.unwrap();
+}
