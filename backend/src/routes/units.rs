@@ -439,24 +439,13 @@ async fn import(
                 });
                 continue;
             }
-            // 并发导入行序交错撞唯一索引 gap lock 可死锁：InnoDB 已回滚本单（数据无损），
-            // 映射为可重试提示（与 categories import 一致）
-            if crate::routes::is_deadlock(&e) {
-                return Err(AppError::Internal(
-                    "系统繁忙，请稍后重试（并发导入冲突，本次导入已回滚）".into(),
-                ));
-            }
+            // 死锁/锁等待超时经 From<sqlx::Error> 集中映射为 409 可重试提示
             return Err(e.into());
         }
         result.created += 1;
     }
-    // 死锁也可能在 commit 时才被 InnoDB 检出，同样映射为可重试提示
+    // 死锁也可能在 commit 时才被 InnoDB 检出，经 From<sqlx::Error> 集中映射为 409
     if let Err(e) = tx.commit().await {
-        if crate::routes::is_deadlock(&e) {
-            return Err(AppError::Internal(
-                "系统繁忙，请稍后重试（并发导入冲突，本次导入已回滚）".into(),
-            ));
-        }
         return Err(e.into());
     }
 

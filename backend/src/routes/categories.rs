@@ -354,13 +354,7 @@ async fn import(
                     .await;
             let alive = match alive_res {
                 Ok(v) => v,
-                // 并发导入按文件行序累积上级行锁，引用顺序交错可成环死锁；
-                // InnoDB 已自动回滚本单（数据无损），映射为可重试提示
-                Err(e) if crate::routes::is_deadlock(&e) => {
-                    return Err(AppError::Internal(
-                        "系统繁忙，请稍后重试（并发导入冲突，本次导入已回滚）".into(),
-                    ));
-                }
+                // 死锁/锁等待超时经 From<sqlx::Error> 集中映射为 409 可重试提示
                 Err(e) => return Err(e.into()),
             };
             if alive.is_none() {
@@ -394,12 +388,7 @@ async fn import(
                 result.failed.push(CatFailedRow { row: i + 1, cols, reason: "同级下已存在同名分类".into() });
                 continue;
             }
-            // 死锁/锁等待超时：InnoDB 已回滚本单，映射为可重试提示
-            if crate::routes::is_deadlock(&e) {
-                return Err(AppError::Internal(
-                    "系统繁忙，请稍后重试（并发导入冲突，本次导入已回滚）".into(),
-                ));
-            }
+            // 死锁/锁等待超时经 From<sqlx::Error> 集中映射为 409 可重试提示
             return Err(e.into());
         }
         // 新分类加入名称索引，供后续行作为上级引用
@@ -407,13 +396,8 @@ async fn import(
         by_name.entry(name_lc.clone()).or_default().push((new_id, level, parent_id));
         result.created += 1;
     }
-    // 死锁也可能在 commit 时才被 InnoDB 检出，同样映射为可重试提示
+    // 死锁也可能在 commit 时才被 InnoDB 检出，经 From<sqlx::Error> 集中映射为 409
     if let Err(e) = tx.commit().await {
-        if crate::routes::is_deadlock(&e) {
-            return Err(AppError::Internal(
-                "系统繁忙，请稍后重试（并发导入冲突，本次导入已回滚）".into(),
-            ));
-        }
         return Err(e.into());
     }
 
