@@ -698,14 +698,14 @@
 	.dd-menu button:hover { background: #f2f6ff; color: #1677ff; }
 	/* 260px 预留与其余列表页一致：页头 + 分页条 + 主内容内边距，保证整页不出现垂直滚动条 */
 	.split { display: flex; gap: 1rem; align-items: stretch; height: calc(100vh - 260px); min-height: 360px; }
-	/* 宽度按展开后的树内容自适应（刚好装下最宽一行为准），多余空间留给右侧列表 */
-	.left-card { width: max-content; min-width: 170px; max-width: 40%; flex-shrink: 0; padding: 0.8rem; display: flex; flex-direction: column; min-height: 0; }
+	/* 固定宽度（较此前缩小约 30%），多余空间留给右侧列表；超长分类名省略号显示 */
+	.left-card { width: 120px; flex-shrink: 0; padding: 0.8rem; display: flex; flex-direction: column; min-height: 0; }
 	.left-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.5rem; flex-shrink: 0; }
 	.cb-title { font-size: 0.85rem; color: #333; font-weight: 600; }
 	.tree { flex: 1; overflow-y: auto; min-height: 0; }
 	.tnode.lv1 { margin-left: 0; }
-	.tnode.lv2 { margin-left: 12px; }
-	.tnode.lv3 { margin-left: 24px; }
+	.tnode.lv2 { margin-left: 8px; }
+	.tnode.lv3 { margin-left: 16px; }
 	.tnode { display: flex; align-items: center; gap: 0.4rem; padding-top: 0.35rem; padding-bottom: 0.35rem; padding-right: 0.4rem; font-size: 0.88rem; color: #333; cursor: pointer; border-radius: 0; }
 	.tnode.sel > .tname { color: #1677ff; font-weight: 600; }
 	.ttoggle { background: none; border: none; padding: 0; margin-right: 0.35rem; cursor: pointer; color: #666; display: flex; align-items: center; flex-shrink: 0; }
