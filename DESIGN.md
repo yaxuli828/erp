@@ -118,11 +118,16 @@ components:
     textColor: "{colors.on-primary}"
     rounded: "{rounded.sm}"
     position: "弹窗顶部居中，2.5s 自动消失"
+  pager:
+    alignment: "右对齐（flex-end），位于列表卡片下方"
+    typography: "{typography.list}"
+    controls: "每页显示下拉 + 共 N 条 + 上一页/下一页 + 第 x / y 页"
+    component: "$lib/Pager.svelte（所有列表页复用）"
 ---
 
 ## 定位
 
-本项目是内部 ERP 后台管理系统（SvelteKit + Ant Design 蓝风格），不是营销站。设计目标：**信息密度优先、一致、可扫描**。所有页面走同一套：左侧深蓝导航 + 亮色内容区 + 白卡片表格。
+本项目是内部 ERP 后台管理系统（SvelteKit + Ant Design 蓝风格），不是营销站。设计目标：**信息密度优先、一致、可扫描**。所有页面走同一套：顶部深蓝导航 + 亮色内容区 + 白卡片表格。
 
 来源说明：结构与组件 token 化方式取自 VoltAgent/awesome-design-md 的 Linear 模板；色板、字号、间距按本项目现有代码实测校准（Linear 原模板为暗色营销站，仅取「单一主色稀缺使用、层级靠表面阶梯、hairline 细线」三条原则）。
 
@@ -198,10 +203,16 @@ components:
 - 菜单白底 #e5e6eb 边框、轻阴影、4px 圆角；hover/选中 #f2f6ff 底蓝字。
 - 触发框 hover/focus/open 边框变 #1677ff。
 
+### 分页（Pager）
+
+- 所有列表页底部统一放 `$lib/Pager.svelte`，**右对齐**（flex-end），13px。
+- 控件从左到右：每页显示下拉、共 N 条、上一页、第 x / y 页、下一页；按钮 4px 圆角 #d9d9d9 边框白底，禁用半透明。
+- 序号列跨页连续（indexOffset）；切换分类/搜索重置回第 1 页；数据变短自动钳制页码。
+
 ## Do / Don't
 
 **Do**
-- 新页面直接复用 DataTable、Combobox、CategoryTreeSelect、ImportModal 等 $lib 组件。
+- 新页面直接复用 DataTable、Pager、Combobox、CategoryTreeSelect、ImportModal 等 $lib 组件。
 - 新样式先查本文档 token；拿不准时抄同类型页面的现有写法。
 - 保持单一主色：#1677ff 只出现在主 CTA、链接、焦点、选中。
 - 列表信息密度优先：13px、紧凑 padding、固定列宽。
