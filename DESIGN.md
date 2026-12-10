@@ -72,11 +72,12 @@ components:
     textColor: "{colors.ink-muted}"
     typography: "{typography.list}"
     fontWeight: 600
-    padding: "0.58rem 0.9rem"
+    padding: "0.4rem 0.9rem"
   table-td:
     textColor: "{colors.ink}"
     typography: "{typography.list}"
-    padding: "0.58rem 0.9rem"
+    rowHeight: "32px 统一固定行高（内容垂直居中，含 1px 底边框）"
+    padding: "0 0.9rem"
     border: "1px solid {colors.hairline-light}"
   button-primary:
     backgroundColor: "{colors.primary}"
@@ -184,8 +185,8 @@ components:
 
 ### 列表页（DataTable）
 - 容器 table-card：白底 8px 圆角轻阴影。
-- 表头：#f5f7fa 底、#666 字、13px/600、padding 0.58rem 0.9rem。
-- 单元格：13px、#333 字、下边框 #f0f0f0、同 padding（行高约 40px，紧凑优先）。
+- 表头：#f5f7fa 底、#666 字、13px/600、padding 0.4rem 0.9rem。
+- 单元格：13px、#333 字、下边框 #f0f0f0、统一固定行高 32px（内容垂直居中）；斑马纹与底部占位行按行高自动跟随。
 - 操作列：白底 #d9d9d9 边框 4px 圆角、蓝字 #1677ff；删除红色。
 - 空态：#999 文字居中。
 

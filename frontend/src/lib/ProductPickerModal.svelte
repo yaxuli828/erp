@@ -531,13 +531,14 @@
 	}
 	.plist th, .plist td {
 		border-bottom: 1px solid #f0f0f0;
-		padding: 0.58rem 0.9rem;
 		text-align: left;
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
 	}
-	.plist th { background: #f5f7fa; color: #666; font-weight: 600; position: sticky; top: 0; z-index: 1; }
+	/* 与列表页统一行高：表头 0.4rem 内边距，数据行固定 32px 垂直居中 */
+	.plist th { background: #f5f7fa; color: #666; font-weight: 600; position: sticky; top: 0; z-index: 1; padding: 0.4rem 0.9rem; }
+	.plist td { height: 32px; box-sizing: border-box; padding: 0 0.9rem; }
 	.col-check { width: 36px; text-align: center; }
 	.plist tr:hover td { background: #f7faff; }
 	.plist tr.dis td { color: #bbb; }

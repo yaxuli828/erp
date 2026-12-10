@@ -230,8 +230,10 @@
 	table.fixed { table-layout: fixed; }
 	table.fixed th, table.fixed td { overflow: hidden; text-overflow: ellipsis; }
 	table.fixed td.ops { overflow: visible; }
-	th { background: #f5f7fa; color: #666; font-size: 13px; font-weight: 600; text-align: left; padding: 0.58rem 0.9rem; white-space: nowrap; }
-	td { padding: 0.58rem 0.9rem; border-bottom: 1px solid #f0f0f0; font-size: 13px; white-space: nowrap; }
+	/* 行高统一固定 32px（较上一档 40px 减 20%）：垂直 padding 去掉、内容垂直居中，
+	   各行内容高低不再撑差行高；斑马纹/占位行按行高自动跟随 */
+	th { background: #f5f7fa; color: #666; font-size: 13px; font-weight: 600; text-align: left; padding: 0.4rem 0.9rem; white-space: nowrap; }
+	td { height: 32px; box-sizing: border-box; padding: 0 0.9rem; border-bottom: 1px solid #f0f0f0; font-size: 13px; white-space: nowrap; }
 	tbody tr:last-child td { border-bottom: none; }
 	tbody tr:nth-child(even) td { background: #fafafa; }
 	tbody tr:not(.filler):hover td { background: #f0f7ff; }
