@@ -684,9 +684,12 @@ async function handle(req, res, url, body) {
 				if (locked[0].source === 'system') throw new ApiError(403, '系统内置单位不可修改');
 				const [dup] = await conn.query('SELECT id FROM units WHERE name = ? AND id <> ? LIMIT 1', [uname, id]);
 				if (dup.length) throw new ApiError(400, `单位 ${uname} 已存在`);
-				// 与 Rust 后端一致：商品按名称引用单位，在用单位禁止改名（避免引用悬空）
+				// 与 Rust 后端一致：商品按名称引用单位，在用单位禁止改名（避免引用悬空）。
+				// 占用来源两处：products.unit 与 product_units from/to（RESTRICT 外键，漏查会 1452→500，H2）
 				if (uname !== curName) {
-					const [used] = await conn.query('SELECT id FROM products WHERE unit = ? LIMIT 1 FOR UPDATE', [curName]);
+					const [usedChain] = await conn.query('SELECT product_id FROM product_units WHERE from_unit = ? OR to_unit = ? LIMIT 1', [curName, curName]);
+					if (usedChain.length) throw new ApiError(400, '单位被商品多单位链引用，请先解除相关商品的多单位配置');
+					const [used] = await conn.query('SELECT id FROM products WHERE unit = ? LIMIT 1', [curName]);
 					if (used.length) throw new ApiError(400, `单位「${curName}」已被商品使用，不可改名；请先调整相关商品的单位`);
 				}
 				await conn.query('UPDATE units SET name = ?, alias = ?, updated_by = ? WHERE id = ?', [uname, alias, auth.username, id]).catch((e) => {
@@ -719,7 +722,11 @@ async function handle(req, res, url, body) {
 				if (!locked.length) throw new ApiError(404, '单位不存在');
 				// 锁内重读实时 name/source（对齐 Rust）：占用检查与 system 判定不用过期快照
 				if (locked[0].source === 'system') throw new ApiError(403, '系统内置单位不可删除');
-				const [used] = await conn.query('SELECT id FROM products WHERE unit = ? LIMIT 1 FOR UPDATE', [locked[0].name]);
+				// 占用来源两处：products.unit 与 product_units from/to（RESTRICT 外键，漏查会 1452→500，H2）；
+				// 占用检查只读不加锁（与 Rust 一致，避免死锁环）
+				const [usedChain] = await conn.query('SELECT product_id FROM product_units WHERE from_unit = ? OR to_unit = ? LIMIT 1', [locked[0].name, locked[0].name]);
+				if (usedChain.length) throw new ApiError(400, '单位被商品多单位链引用，请先解除相关商品的多单位配置');
+				const [used] = await conn.query('SELECT id FROM products WHERE unit = ? LIMIT 1', [locked[0].name]);
 				if (used.length) throw new ApiError(400, `单位「${locked[0].name}」已被商品使用，不可删除`);
 				await conn.query('DELETE FROM units WHERE id = ?', [id]);
 				await conn.commit();

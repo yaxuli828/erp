@@ -232,12 +232,26 @@ async fn update(
         return Err(AppError::BadRequest(format!("单位 {name} 已存在")));
     }
     // 占用检查只读不加锁：单位行锁已串行化"引用该单位的商品写入"（商品创建/编辑锁单位行），
-    // 商品行锁多余且与 products 更新（分类→单位→商品行）形成锁序反转死锁环（H1）
-    let used: Option<(i64,)> = sqlx::query_as("SELECT id FROM products WHERE unit = ? LIMIT 1")
+    // 商品行锁多余且与 products 更新（分类→单位→商品行）形成锁序反转死锁环（H1）。
+    // 占用来源两处：products.unit（基本单位）与 product_units from/to（多单位链，RESTRICT 外键）；
+    // 漏查 product_units 会让链中单位删除/改名触发 1452→500（H2）
+    let used_prod: Option<(i64,)> = sqlx::query_as("SELECT id FROM products WHERE unit = ? LIMIT 1")
         .bind(&cur_name)
         .fetch_optional(&mut *tx)
         .await?;
-    if used.is_some() && name != cur_name {
+    let used_chain: Option<(i64,)> = sqlx::query_as(
+        "SELECT product_id FROM product_units WHERE from_unit = ? OR to_unit = ? LIMIT 1",
+    )
+    .bind(&cur_name)
+    .bind(&cur_name)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if used_chain.is_some() {
+        return Err(AppError::BadRequest(
+            "单位被商品多单位链引用，请先解除相关商品的多单位配置".into(),
+        ));
+    }
+    if used_prod.is_some() && name != cur_name {
         return Err(AppError::BadRequest(format!(
             "单位「{}」已被商品使用，不可改名；请先调整相关商品的单位",
             cur_name
@@ -289,12 +303,25 @@ async fn remove(
     if cur_source == "system" {
         return Err(AppError::Forbidden("系统内置单位不可删除".into()));
     }
-    // 占用检查只读不加锁：单位行锁已串行化"引用该单位的商品写入"，商品行锁多余且是死锁环一环（H1）
-    let used: Option<(i64,)> = sqlx::query_as("SELECT id FROM products WHERE unit = ? LIMIT 1")
+    // 占用检查只读不加锁：单位行锁已串行化"引用该单位的商品写入"，商品行锁多余且是死锁环一环（H1）。
+    // 占用来源两处：products.unit 与 product_units from/to（RESTRICT 外键，漏查会 1452→500，H2）
+    let used_prod: Option<(i64,)> = sqlx::query_as("SELECT id FROM products WHERE unit = ? LIMIT 1")
         .bind(&cur_name)
         .fetch_optional(&mut *tx)
         .await?;
-    if used.is_some() {
+    let used_chain: Option<(i64,)> = sqlx::query_as(
+        "SELECT product_id FROM product_units WHERE from_unit = ? OR to_unit = ? LIMIT 1",
+    )
+    .bind(&cur_name)
+    .bind(&cur_name)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if used_chain.is_some() {
+        return Err(AppError::BadRequest(
+            "单位被商品多单位链引用，请先解除相关商品的多单位配置".into(),
+        ));
+    }
+    if used_prod.is_some() {
         return Err(AppError::BadRequest(format!(
             "单位「{}」已被商品使用，不可删除",
             cur_name

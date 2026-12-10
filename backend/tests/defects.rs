@@ -222,3 +222,57 @@ async fn unit_chain_lock_order() {
     sqlx::query("DELETE FROM units WHERE name LIKE 't\\_链%'").execute(&db).await.unwrap();
     sqlx::query("DELETE FROM categories WHERE name LIKE 't\\_链%'").execute(&db).await.unwrap();
 }
+
+/// H2 回归：被多单位链引用的单位删除/改名 → 400 友好提示（原 1452→500）
+#[tokio::test]
+async fn unit_in_chain_delete_400() {
+    let db = pool().await;
+
+    // ---- 清理旧 fixture ----
+    sqlx::query("DELETE FROM product_units WHERE from_unit LIKE 't\\_占%' OR to_unit LIKE 't\\_占%'").execute(&db).await.unwrap();
+    sqlx::query("DELETE FROM products WHERE name LIKE 't\\_占%'").execute(&db).await.unwrap();
+    sqlx::query("DELETE FROM units WHERE name LIKE 't\\_占%'").execute(&db).await.unwrap();
+    sqlx::query("DELETE FROM categories WHERE name LIKE 't\\_占%'").execute(&db).await.unwrap();
+
+    // ---- fixture：三级分类 + 计数单位 占甲/占乙 ----
+    sqlx::query("INSERT INTO units (name, unit_type, source, alias, created_by, updated_by) VALUES ('t_占甲', 'count', 'custom', 't_占甲', 'test', 'test'), ('t_占乙', 'count', 'custom', 't_占乙', 'test', 'test')")
+        .execute(&db).await.unwrap();
+    sqlx::query("INSERT INTO categories (name, level, parent_id, created_by, updated_by) VALUES ('t_占分类', 1, NULL, 'test', 'test')")
+        .execute(&db).await.unwrap();
+    let (c1,): (i64,) = sqlx::query_as("SELECT id FROM categories WHERE name = 't_占分类'").fetch_one(&db).await.unwrap();
+    sqlx::query("INSERT INTO categories (name, level, parent_id, created_by, updated_by) VALUES ('t_占二级', 2, ?, 'test', 'test')")
+        .bind(c1).execute(&db).await.unwrap();
+    let (c2,): (i64,) = sqlx::query_as("SELECT id FROM categories WHERE name = 't_占二级'").fetch_one(&db).await.unwrap();
+    sqlx::query("INSERT INTO categories (name, level, parent_id, created_by, updated_by) VALUES ('t_占三级', 3, ?, 'test', 'test')")
+        .bind(c2).execute(&db).await.unwrap();
+    let (c3,): (i64,) = sqlx::query_as("SELECT id FROM categories WHERE name = 't_占三级'").fetch_one(&db).await.unwrap();
+
+    let app = build_router(AppState { db: db.clone() });
+    let token = admin_token(&app, &db, "t_def_admin_occ").await;
+
+    // ---- 建商品：unit=占甲，多单位链 占甲→占乙 ----
+    let (st, v) = call(&app, "POST", "/api/products", Some(&token),
+        json!({"name": "t_占品", "category_id": c3, "product_type": "count", "unit": "t_占甲",
+               "multi_unit": true, "units": [{"to_unit": "t_占乙", "qty": 1}]})).await;
+    assert_eq!(st, StatusCode::OK, "建商品应成功: {v}");
+    let pid = v["id"].as_i64().unwrap();
+    let (uid_yi,): (i64,) = sqlx::query_as("SELECT id FROM units WHERE name = 't_占乙'").fetch_one(&db).await.unwrap();
+    let (uid_jia,): (i64,) = sqlx::query_as("SELECT id FROM units WHERE name = 't_占甲'").fetch_one(&db).await.unwrap();
+
+    // ---- DELETE 链中单位 占乙 → 400 含「多单位链引用」 ----
+    let (st, v) = call(&app, "DELETE", &format!("/api/units/{uid_yi}"), Some(&token), Value::Null).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST, "删除链中单位应 400: {v}");
+    assert!(v["error"].as_str().unwrap_or("").contains("多单位链引用"), "文案应含「多单位链引用」: {v}");
+
+    // ---- PUT 改名基本单位 占甲 → 400 含「多单位链引用」 ----
+    let (st, v) = call(&app, "PUT", &format!("/api/units/{uid_jia}"), Some(&token),
+        json!({"name": "t_占甲改", "alias": ""})).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST, "改名链中基本单位应 400: {v}");
+    assert!(v["error"].as_str().unwrap_or("").contains("多单位链引用"), "文案应含「多单位链引用」: {v}");
+
+    // ---- 清理 fixture ----
+    sqlx::query("DELETE FROM product_units WHERE product_id = ?").bind(pid).execute(&db).await.unwrap();
+    sqlx::query("DELETE FROM products WHERE id = ?").bind(pid).execute(&db).await.unwrap();
+    sqlx::query("DELETE FROM units WHERE name LIKE 't\\_占%'").execute(&db).await.unwrap();
+    sqlx::query("DELETE FROM categories WHERE name LIKE 't\\_占%'").execute(&db).await.unwrap();
+}
