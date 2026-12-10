@@ -234,6 +234,20 @@ async function main() {
 		});
 		check('计重→计重链被拒 400', r.status === 400, r.data);
 
+		// ---- H2：被多单位链引用的单位删除/改名 → 400（原 1452→500） ----
+		r = await api('POST', '/api/units', { name: '链单甲', alias: '' });
+		check('建链单位甲', r.status === 200, r.data);
+		const chainAId = r.data.id;
+		r = await api('POST', '/api/units', { name: '链单乙', alias: '' });
+		check('建链单位乙', r.status === 200, r.data);
+		const chainBId = r.data.id;
+		r = await api('POST', '/api/products', { name: '链单品', category_id: cat3, product_type: 'count', unit: '链单甲', multi_unit: true, units: [{ to_unit: '链单乙', qty: 1 }] });
+		check('建链商品', r.status === 200, r.data);
+		r = await api('DELETE', `/api/units/${chainBId}`);
+		check('删除链中单位 400', r.status === 400 && (r.data.error || '').includes('多单位链引用'), r.data);
+		r = await api('PUT', `/api/units/${chainAId}`, { name: '链单甲改', alias: '' });
+		check('改名链中基本单位 400', r.status === 400 && (r.data.error || '').includes('多单位链引用'), r.data);
+
 		// ---- 分页 ----
 		r = await api('GET', '/api/products?page=1&page_size=2');
 		check('分页响应形状 {items,total,page,page_size}',
