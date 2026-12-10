@@ -32,14 +32,23 @@
 	}
 
 	async function load() {
+		// 角色与权限点分开请求：账号可能仅有角色菜单权限（无 menu:permission 查看权限点），
+		// Promise.all 耦合会让权限点接口 403 拖垮整页角色列表
 		try {
-			[roles, perms] = await Promise.all([api('/api/roles'), api('/api/permissions')]);
+			roles = await api('/api/roles');
 			error = '';
 		} catch (e) {
 			// 401 由 api.js 统一跳转登录页。
 			// 403 不能回跳首页：守卫会把无首页权限的用户弹回本页，形成无限重定向；
 			// 改为页内提示
-			error = e.status === 403 ? '没有查看角色/权限的权限，请联系管理员开通' : e.message;
+			error = e.status === 403 ? '没有查看角色列表的权限，请联系管理员开通' : e.message;
+			return;
+		}
+		try {
+			perms = await api('/api/permissions');
+		} catch (e) {
+			perms = [];
+			error = e.status === 403 ? '没有查看权限点的权限，权限配置不可用' : e.message;
 		}
 	}
 
@@ -196,6 +205,8 @@
 	}
 
 	async function savePerms() {
+		// 再入守卫：保存进行中重复点击直接忽略
+		if (saving) return;
 		saving = true;
 		try {
 			await api(`/api/roles/${permRoleId}/permissions`, {

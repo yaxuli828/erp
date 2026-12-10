@@ -25,10 +25,6 @@
 		toastTimer = setTimeout(() => (toast = ''), 2500);
 	}
 
-	// 后端长度校验按 UTF-8 字节计（VARCHAR 字节上限、bcrypt 72 字节截断），
-	// HTML maxlength 按字符计，中文会漏放——前端统一用字节口径预检
-	const byteLen = (s) => new TextEncoder().encode(s).length;
-
 	// 角色列表是否加载成功：失败（或尚未加载完成）时一律视为不可用。
 	// 初始值必须为 false——load() 先 users 后 roles，若初始 true，
 	// roles 响应慢的窗口期编辑保存会发送空 role_ids 误清用户已有角色
@@ -111,7 +107,8 @@
 		for (let i = start; i < rows.length; i++) {
 			const r = rows[i] || [];
 			const username = String(r[uIdx] ?? '').trim();
-			const password = String(r[pIdx] ?? '').trim();
+			// 密码不 trim：与后端校验/哈希同用原始串口径（尾随空格密码合法）
+			const password = String(r[pIdx] ?? '');
 			const display = String(r[dIdx] ?? '').trim();
 			const role = String(r[rIdx] ?? '').trim();
 			const cols = [username, password ? '******' : '', display, role];
@@ -124,15 +121,15 @@
 				}
 				continue;
 			}
-			if (byteLen(password) < 6) {
-				const msg = `第 ${i + 1} 行：密码至少 6 位`;
+			// 与后端同口径预检：用户名/显示名/密码均按原始串字符数（码点，对齐 Rust chars().count() 6–72）
+			if ([...username].length > 64 || [...display].length > 64) {
+				const msg = `第 ${i + 1} 行：字段超长（用户名/显示名最多 64 位）`;
 				out.errors.push(msg);
 				out.problems.push({ rowNo: i + 1, cols, reason: msg });
 				continue;
 			}
-			// 与后端同口径预检：用户名/显示名按字符（码点，对齐 Rust chars().count()），密码按字节（bcrypt 72 字节截断）
-			if ([...username].length > 64 || [...display].length > 64 || byteLen(password) > 72) {
-				const msg = `第 ${i + 1} 行：字段超长（用户名/显示名最多 64 位、密码最多 72 位）`;
+			if ([...password].length < 6 || [...password].length > 72) {
+				const msg = `第 ${i + 1} 行：密码长度须在 6–72 位之间`;
 				out.errors.push(msg);
 				out.problems.push({ rowNo: i + 1, cols, reason: msg });
 				continue;
@@ -214,23 +211,16 @@
 				showToast('密码不能为空');
 				return;
 			}
-			if (byteLen(userForm.password.trim()) < 6) {
-				showToast('密码至少 6 位');
-				return;
-			}
-			if (byteLen(userForm.password) > 72) {
-				showToast('密码最长 72 位');
+			// 与后端同口径：原始串字符数（码点）6–72，不 trim
+			if ([...userForm.password].length < 6 || [...userForm.password].length > 72) {
+				showToast('密码长度须在 6–72 位之间');
 				return;
 			}
 		} else if (userForm.password) {
 			// 编辑改密同样校验，避免提交后才被后端 400
-			// （后端 update 走 check_password_len：trim 后 ≥6、原始 ≤72 字节）
-			if (byteLen(userForm.password.trim()) < 6) {
-				showToast('密码至少 6 位');
-				return;
-			}
-			if (byteLen(userForm.password) > 72) {
-				showToast('密码最长 72 位');
+			// （后端 update 走 check_password_len：原始串字符数 6–72）
+			if ([...userForm.password].length < 6 || [...userForm.password].length > 72) {
+				showToast('密码长度须在 6–72 位之间');
 				return;
 			}
 		}

@@ -42,10 +42,25 @@ export function parseUnitRows(rows, existing = new Set()) {
 			continue;
 		}
 		seenInFile.set(lname, i + 1);
-		if (existing.has(lname)) {
-			const msg = `第 ${i + 1} 行：「${name}」已存在，导入时将跳过`;
-			out.warnings.push(msg);
+		// 名称 ≤64、别名 ≤255（Unicode 码点计数，与后端一致）；超长阻断导入
+		if ([...name].length > 64) {
+			const msg = `第 ${i + 1} 行：名称最长 64 位`;
+			out.errors.push(msg);
 			out.problems.push({ rowNo: i + 1, cols, reason: msg });
+			continue;
+		}
+		if ([...alias].length > 255) {
+			const msg = `第 ${i + 1} 行：别名最长 255 位`;
+			out.errors.push(msg);
+			out.problems.push({ rowNo: i + 1, cols, reason: msg });
+			continue;
+		}
+		// 库内已存在 = 阻断（后端导入对已存在行判失败，预览口径必须一致，不能"预览成功、提交失败"）
+		if (existing.has(lname)) {
+			const msg = `第 ${i + 1} 行：单位「${name}」已存在，请从文件删除后重新导入`;
+			out.errors.push(msg);
+			out.problems.push({ rowNo: i + 1, cols, reason: msg });
+			continue;
 		}
 		out.items.push({ name, alias });
 	}

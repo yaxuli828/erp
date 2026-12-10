@@ -276,13 +276,17 @@ async fn batch_template_own_scope() {
     .execute(&db)
     .await
     .unwrap();
-    sqlx::query("INSERT INTO users (username, password_hash, display_name, role, created_by, updated_by) VALUES ('t_bt_a1', ?, '批次测试A', 'operator', 'test', 'test'), ('t_bt_b1', ?, '批次测试B', 'operator', 'test', 'test')")
-        .bind(PW_HASH).bind(PW_HASH).execute(&db).await.unwrap();
+    sqlx::query("INSERT INTO users (username, password_hash, display_name, role, created_by, updated_by) VALUES ('t_bt_a1', ?, '批次测试A', 'operator', 'test', 'test'), ('t_bt_b1', ?, '批次测试B', 'operator', 'test', 'test'), ('t_bt_admin', ?, '批次测试管理员', 'admin', 'test', 'test')")
+        .bind(PW_HASH).bind(PW_HASH).bind(PW_HASH).execute(&db).await.unwrap();
     for (uname, rcode) in [("t_bt_a1", "t_bt_a"), ("t_bt_b1", "t_bt_b")] {
         let (uid,): (i64,) = sqlx::query_as("SELECT id FROM users WHERE username = ?").bind(uname).fetch_one(&db).await.unwrap();
         let (rid,): (i64,) = sqlx::query_as("SELECT id FROM roles WHERE code = ?").bind(rcode).fetch_one(&db).await.unwrap();
         sqlx::query("INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)").bind(uid).bind(rid).execute(&db).await.unwrap();
     }
+    // admin 用户绑内置 admin 角色（数据范围恒 all）
+    let admin_role: (i64,) = sqlx::query_as("SELECT id FROM roles WHERE code = 'admin'").fetch_one(&db).await.unwrap();
+    let (adm,): (i64,) = sqlx::query_as("SELECT id FROM users WHERE username = 't_bt_admin'").fetch_one(&db).await.unwrap();
+    sqlx::query("INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)").bind(adm).bind(admin_role.0).execute(&db).await.unwrap();
 
     let app = build_router(AppState { db: db.clone() });
     let mut tokens = std::collections::HashMap::new();
@@ -325,6 +329,14 @@ async fn batch_template_own_scope() {
     assert_eq!(st, StatusCode::OK, "A 更新自建模版应成功: {v}");
     let (st, _) = call(&app, "GET", &format!("/api/batch-templates/{t1}"), Some(a), Value::Null).await;
     assert_eq!(st, StatusCode::OK, "A 读自建模版应成功");
+
+    // ---- admin（数据范围 all）可读写任意模版（防 scope 判定丢失 is_admin 的回归） ----
+    let (st, v) = call(&app, "POST", "/api/auth/login", None,
+        json!({"username": "t_bt_admin", "password": PW})).await;
+    assert_eq!(st, StatusCode::OK, "t_bt_admin 登录应成功: {v}");
+    let admin_tok = v["token"].as_str().unwrap().to_string();
+    let (st, v) = call(&app, "GET", &format!("/api/batch-templates/{t1}"), Some(&admin_tok), Value::Null).await;
+    assert_eq!(st, StatusCode::OK, "admin 应可读取任意模版: {v}");
 
     // ---- A DELETE 自建模版成功 ----
     let (st, _) = call(&app, "DELETE", &format!("/api/batch-templates/{t2}"), Some(a), Value::Null).await;

@@ -43,15 +43,21 @@
 		created = 0;
 	}
 
+	// 文件解析请求序号：快速连续拖入多个文件时，只采纳最新一次解析结果，丢弃过期响应
+	let fileSeq = 0;
+
 	async function handleFile(file) {
 		if (!file) return;
 		if (!/\.(xlsx|xls|csv)$/i.test(file.name)) {
 			showToast('仅支持 .xlsx / .xls / .csv 文件');
 			return;
 		}
+		const seq = ++fileSeq;
 		fileName = file.name;
 		try {
 			const rows = await readSheetRows(file);
+			// 解析期间又拖入了新文件：本次结果已过期，丢弃
+			if (seq !== fileSeq) return;
 			// 表头校验：空文件、或首列表头与模板不符 → 判为格式错误，不计入可成功数
 			if (!rows.length) {
 				showToast('文件为空，请按模板填写后上传');
@@ -91,6 +97,7 @@
 			failed = [];
 			created = 0;
 		} catch (e) {
+			if (seq !== fileSeq) return;
 			showToast('文件解析失败：' + (e.message || e));
 			reset();
 		}

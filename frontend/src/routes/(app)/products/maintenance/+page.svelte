@@ -491,7 +491,7 @@
 
 	{#if catError}<p class="error">{catError}</p>{/if}
 	{#if error}<p class="error">{error}</p>{/if}
-	{#if toast && !showAdd}<div class="toast" role="alert">{toast}</div>{/if}
+	{#if toast && !showAdd && !showEdit}<div class="toast" role="alert">{toast}</div>{/if}
 
 	<div class="toolbar">
 	{#if canSearch}

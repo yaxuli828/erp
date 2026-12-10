@@ -37,6 +37,8 @@
 	let bindTpl = $state({ id: 0, name: '' });
 	let pickerInit = $state({ selected: [], disabledIds: new Set() });
 	let pickerReqSeq = 0;
+	// 最近一次成功打开选择器的请求序号（saveBind 守卫用）
+	let pickerInitSeq = 0;
 
 
 	let page = $state(1);
@@ -348,6 +350,8 @@
 			const selectedInfo = {};
 			for (const p of mine) selectedInfo[p.id] = { name: p.name, code: p.code, unit: p.unit };
 			pickerInit = { selected, disabledIds, selectedInfo };
+			// 记录本次打开的序号：saveBind 确认时比对，过期打开的确认不再回写
+			pickerInitSeq = seq;
 			showPicker = true;
 		} catch (e) {
 			if (seq !== pickerReqSeq) return;
@@ -355,8 +359,10 @@
 		}
 	}
 
-	// 确定回调：PUT 全量保存绑定；成功关窗刷新列表，失败抛错由组件保持弹窗并提示
+	// 确定回调：PUT 全量保存绑定；成功关窗刷新列表，失败抛错由组件保持弹窗并提示。
+	// 打开选择器的请求序号一并纳入守卫：确认时若已有更新的打开操作，本次绑定目标已过期，不再回写
 	async function saveBind(ids) {
+		if (pickerInitSeq !== pickerReqSeq) return;
 		await api(`/api/batch-templates/${bindTpl.id}/products`, {
 			method: 'PUT',
 			body: JSON.stringify({ product_ids: ids })

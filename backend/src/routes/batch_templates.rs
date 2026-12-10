@@ -361,10 +361,10 @@ async fn get_one(
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> AppResult<Json<Value>> {
-    let (_, perms) =
+    let (is_admin, perms) =
         crate::routes::rbac::require_perm_with(&auth, &state.db, "menu:batch_template").await?;
-    // 数据范围：own/none 范围访问他人模版一律 404（H1 越权修复）
-    ensure_visible(&state.db, &auth, bt_scope(false, &perms), id).await?;
+    // 数据范围：own/none 范围访问他人模版一律 404（H1 越权修复）；admin 恒可见
+    ensure_visible(&state.db, &auth, bt_scope(is_admin, &perms), id).await?;
     let tpl: Option<(String, String, String, String, Option<String>, Option<String>)> =
         sqlx::query_as(
             "SELECT name, remark, created_by, updated_by,
@@ -428,7 +428,7 @@ async fn update(
     Path(id): Path<i64>,
     Json(p): Json<TemplateInput>,
 ) -> AppResult<Json<Value>> {
-    let (_, perms) =
+    let (is_admin, perms) =
         crate::routes::rbac::require_perm_with(&auth, &state.db, "btn:batch_template:update").await?;
     let (name, remark) = validate_template(&p)?;
     let attrs = validate_attrs(p.attrs.as_deref().unwrap_or(&[]))?;
@@ -444,7 +444,8 @@ async fn update(
         return Err(AppError::NotFound("模版不存在".into()));
     };
     // 数据范围：own/none 范围不允许改他人模版（404，不泄漏存在性）
-    if bt_scope(false, &perms) == "none" || (bt_scope(false, &perms) == "own" && locked.0 != auth.username) {
+    let scope = bt_scope(is_admin, &perms);
+    if scope == "none" || (scope == "own" && locked.0 != auth.username) {
         return Err(AppError::NotFound("模版不存在".into()));
     }
     // 改名查重（ci 排序规则下 = 大小写不敏感）
@@ -485,7 +486,7 @@ async fn remove(
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> AppResult<axum::http::StatusCode> {
-    let (_, perms) =
+    let (is_admin, perms) =
         crate::routes::rbac::require_perm_with(&auth, &state.db, "btn:batch_template:delete").await?;
     let mut tx = state.db.begin().await?;
     // 锁模版自身行：与绑定操作串行化，防止"检查通过→并发绑定→删除"窗口
@@ -498,7 +499,8 @@ async fn remove(
         return Err(AppError::NotFound("模版不存在".into()));
     };
     // 数据范围：own/none 范围不允许删他人模版（404，不泄漏存在性）
-    if bt_scope(false, &perms) == "none" || (bt_scope(false, &perms) == "own" && locked.0 != auth.username) {
+    let scope = bt_scope(is_admin, &perms);
+    if scope == "none" || (scope == "own" && locked.0 != auth.username) {
         return Err(AppError::NotFound("模版不存在".into()));
     }
     let bound: (i64,) =
@@ -527,10 +529,10 @@ async fn bound_products(
     Path(id): Path<i64>,
     Query(f): Query<ListQuery>,
 ) -> AppResult<Json<Value>> {
-    let (_, perms) =
+    let (is_admin, perms) =
         crate::routes::rbac::require_perm_with(&auth, &state.db, "menu:batch_template").await?;
-    // 数据范围：own/none 范围访问他人模版一律 404（H1 越权修复）
-    ensure_visible(&state.db, &auth, bt_scope(false, &perms), id).await?;
+    // 数据范围：own/none 范围访问他人模版一律 404（H1 越权修复）；admin 恒可见
+    ensure_visible(&state.db, &auth, bt_scope(is_admin, &perms), id).await?;
     let exists: Option<(i64,)> =
         sqlx::query_as("SELECT id FROM batch_templates WHERE id = ?")
             .bind(id)
@@ -602,7 +604,7 @@ async fn set_products(
     Path(id): Path<i64>,
     Json(p): Json<BindInput>,
 ) -> AppResult<Json<Value>> {
-    let (_, perms) =
+    let (is_admin, perms) =
         crate::routes::rbac::require_perm_with(&auth, &state.db, "btn:batch_template:bind").await?;
     if p.product_ids.iter().any(|x| *x <= 0) {
         return Err(AppError::BadRequest("product_ids 含非法 id".into()));
@@ -627,7 +629,8 @@ async fn set_products(
         return Err(AppError::NotFound("模版不存在".into()));
     };
     // 数据范围：own/none 范围不允许绑定他人模版（404，不泄漏存在性）
-    if bt_scope(false, &perms) == "none" || (bt_scope(false, &perms) == "own" && locked.0 != auth.username) {
+    let scope = bt_scope(is_admin, &perms);
+    if scope == "none" || (scope == "own" && locked.0 != auth.username) {
         return Err(AppError::NotFound("模版不存在".into()));
     }
 

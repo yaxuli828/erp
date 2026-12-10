@@ -101,10 +101,19 @@
 				continue;
 			}
 			seen.add(key);
-			if (existing.has(key)) {
-				const msg = `第 ${i + 1} 行：「${name}」已存在，导入时将跳过`;
-				out.warnings.push(msg);
+			// 名称 ≤64（Unicode 码点计数，与后端一致）
+			if ([...name].length > 64) {
+				const msg = `第 ${i + 1} 行：名称最长 64 位`;
+				out.errors.push(msg);
 				out.problems.push({ rowNo: i + 1, cols, reason: msg });
+				continue;
+			}
+			// 库内已存在 = 阻断（后端导入对已存在行判失败，预览口径必须一致）
+			if (existing.has(key)) {
+				const msg = `第 ${i + 1} 行：分类「${name}」已存在，请从文件删除后重新导入`;
+				out.errors.push(msg);
+				out.problems.push({ rowNo: i + 1, cols, reason: msg });
+				continue;
 			}
 			out.items.push({ name, parent });
 		}
