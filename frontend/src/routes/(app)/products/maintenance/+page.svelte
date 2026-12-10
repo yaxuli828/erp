@@ -697,7 +697,8 @@
 	.adddd::after { content: ''; position: absolute; top: 100%; left: 0; width: 100%; height: 2px; }
 	.dd-menu button { display: block; width: 100%; text-align: left; padding: 0.45rem 0.9rem; border: none; background: none; border-radius: 0; color: #333; }
 	.dd-menu button:hover { background: #f2f6ff; color: #1677ff; }
-	.split { display: flex; gap: 1rem; align-items: stretch; height: calc(100vh - 210px); min-height: 360px; }
+	/* 260px 预留与其余列表页一致：页头 + 分页条 + 主内容内边距，保证整页不出现垂直滚动条 */
+	.split { display: flex; gap: 1rem; align-items: stretch; height: calc(100vh - 260px); min-height: 360px; }
 	/* 宽度按展开后的树内容自适应（刚好装下最宽一行为准），多余空间留给右侧列表 */
 	.left-card { width: max-content; min-width: 170px; max-width: 40%; flex-shrink: 0; padding: 0.8rem; display: flex; flex-direction: column; min-height: 0; }
 	.left-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.5rem; flex-shrink: 0; }
