@@ -34,6 +34,8 @@
 	}
 
 	function reset() {
+		// 递增序号：使仍在解析中的旧文件结果过期（否则解析完成时 seq===fileSeq 仍会覆盖新文件结果）
+		fileSeq++;
 		fileName = '';
 		items = [];
 		errors = [];
