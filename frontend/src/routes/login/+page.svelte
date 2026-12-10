@@ -160,14 +160,14 @@
 		background: #fff;
 		padding: 2rem;
 		border-radius: 8px;
-		box-shadow: 0 2px 12px rgb(0 0 0 / 0.08);
+		box-shadow: 0 1px 4px rgb(0 0 0 / 0.06);
 		width: 320px;
 		display: flex;
 		flex-direction: column;
 		gap: 0.8rem;
 	}
 	h1 { font-size: 1.4rem; margin: 0; }
-	label { display: flex; flex-direction: column; gap: 0.3rem; font-size: 0.9rem; color: #999; }
+	label { display: flex; flex-direction: column; gap: 0.3rem; font-size: 0.9rem; color: #666; }
 	input { padding: 0.5rem; border: 1px solid #ccc; border-radius: 4px; }
 	input:focus { outline: none; border-color: #1677ff; }
 	button { padding: 0.6rem; border: none; border-radius: 4px; background: #1677ff; color: #fff; cursor: pointer; }

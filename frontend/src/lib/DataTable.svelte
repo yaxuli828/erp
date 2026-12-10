@@ -236,7 +236,7 @@
 	tbody tr.filler td { padding: 0; box-sizing: border-box; }
 	.ops { white-space: nowrap; }
 	.ops :global(button) { padding: 0.25rem 0.7rem; font-size: 13px; background: #fff; border: 1px solid #d9d9d9; border-radius: 4px; color: #1677ff; cursor: pointer; margin-right: 0.3rem; }
-	.ops :global(button.danger) { color: #c0392b; }
+	.ops :global(button.danger) { color: #ff4d4f; }
 	.ops :global(button:hover) { border-color: currentColor; }
 	.muted { color: #999; font-size: 13px; }
 	.overlay { position: fixed; inset: 0; background: rgb(0 0 0 / 0.35); display: flex; align-items: center; justify-content: center; z-index: 50; }

@@ -699,15 +699,15 @@
 	.right-card :global(thead th) { position: sticky; top: 0; z-index: 2; background: #fff; }
 	.codelink { background: none; border: none; padding: 0; color: #1677ff; text-decoration: underline; cursor: pointer; font: inherit; }
 	.codelink:hover { color: #4096ff; }
-	.tag { display: inline-block; padding: 0.05rem 0.45rem; border-radius: 3px; font-size: 13px; }
-	.tag-w { background: #fff7e6; color: #d46b08; }
-	.tag-c { background: #e6f4ff; color: #1677ff; }
+	.tag { display: inline-block; padding: 0.1rem 0.5rem; border-radius: 3px; font-size: 13px; }
+	.tag-w { background: #e6f4ff; color: #1677ff; }
+	.tag-c { background: #f6ffed; color: #52c41a; }
 	.tag-n { background: #f5f5f5; color: #999; }
 	button { padding: 0.4rem 0.8rem; border: 1px solid #ccc; border-radius: 4px; background: #f5f5f5; cursor: pointer; }
 	button.primary { background: #1677ff; border-color: #1677ff; color: #fff; }
 	button:disabled { opacity: 0.6; cursor: default; }
 	.muted { color: #999; font-size: 0.85rem; }
-	.error { color: #c0392b; }
+	.error { color: #ff4d4f; }
 	.overlay { position: fixed; inset: 0; background: rgb(0 0 0 / 0.35); display: flex; align-items: center; justify-content: center; z-index: 50; }
 	/* 弹窗加宽：上半横排字段 + 下半转换链表格；内容超高时弹窗内滚动 */
 	.modal { position: relative; background: #fff; border-radius: 8px; padding: 1.2rem 1.4rem; width: min(760px, 94vw); max-height: 88vh; overflow-y: auto; box-shadow: 0 4px 20px rgb(0 0 0 / 0.18); }
@@ -717,7 +717,7 @@
 	.modal input:focus, .modal select:focus { outline: none; border-color: #1677ff; }
 	.modal .actions { display: flex; gap: 0.5rem; justify-content: flex-end; align-items: center; margin-top: 0.8rem; }
 	.modal .actions .spacer { flex: 1; }
-	button.danger { background: #fff; border-color: #d9d9d9; color: #c0392b; }
+	button.danger { background: #fff; border-color: #d9d9d9; color: #ff4d4f; }
 	/* 编辑弹窗商品类型行：只读 tag，放在字段网格上方 */
 	.ptype-row { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.7rem; }
 	.ptype-label { font-size: 0.85rem; color: #666; }
@@ -738,7 +738,7 @@
 	.bc-row { display: flex; gap: 0.5rem; align-items: center; margin-bottom: 0.6rem; }
 	.bc-row input { flex: 1; width: 100%; padding: 0.45rem; border: 1px solid #ccc; border-radius: 4px; }
 	.bc-row input:focus { outline: none; border-color: #1677ff; }
-	.bc-row button { padding: 0.4rem 0.7rem; border: 1px solid #ccc; border-radius: 4px; background: #fff; color: #c0392b; cursor: pointer; }
+	.bc-row button { padding: 0.4rem 0.7rem; border: 1px solid #ccc; border-radius: 4px; background: #fff; color: #ff4d4f; cursor: pointer; }
 	.bc-add { align-self: flex-start; padding: 0.2rem 0.6rem; font-size: 0.8rem; color: #1677ff; border-color: #91caff; background: #fff; }
 	.bc-more { color: #999; font-size: 13px; margin-left: 0.25rem; }
 	/* 多单位开关（弹窗内）+ 转换链面板：头部标题 + 右上角添加按钮，下方列表式表格 */
@@ -750,7 +750,7 @@
 	.conv-title { font-size: 0.8rem; color: #666; }
 	.conv-add { padding: 0.2rem 0.6rem; font-size: 0.8rem; color: #1677ff; border-color: #91caff; background: #fff; }
 	.conv-table { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid #e5e6eb; border-radius: 4px; }
-	.conv-table th { background: #fafafa; color: #666; font-weight: 600; font-size: 0.8rem; text-align: left; padding: 0.4rem 0.5rem; border-bottom: 1px solid #e5e6eb; white-space: nowrap; }
+	.conv-table th { background: #f5f7fa; color: #666; font-weight: 600; font-size: 13px; text-align: left; padding: 0.4rem 0.5rem; border-bottom: 1px solid #e5e6eb; white-space: nowrap; }
 	.conv-table td { padding: 0.35rem 0.5rem; border-bottom: 1px solid #f0f0f0; font-size: 0.85rem; color: #333; white-space: nowrap; }
 	.conv-table tbody tr:last-child td { border-bottom: none; }
 	.conv-td-to { min-width: 130px; }
@@ -759,7 +759,7 @@
 	.conv-net { color: #1677ff; }
 	.conv-na { color: #ccc; text-align: center; }
 	.conv-empty { text-align: center; color: #999; padding: 0.8rem 0.5rem; }
-	.conv-del { padding: 0.2rem 0.6rem; font-size: 0.8rem; color: #c0392b; background: #fff; border-color: #d9d9d9; }
+	.conv-del { padding: 0.2rem 0.6rem; font-size: 0.8rem; color: #ff4d4f; background: #fff; border-color: #d9d9d9; }
 	.toast { position: fixed; top: 24px; left: 50%; transform: translateX(-50%); background: rgb(0 0 0 / 0.75); color: #fff; padding: 0.5rem 1.2rem; border-radius: 4px; font-size: 0.9rem; z-index: 100; }
 	.modal .toast { position: absolute; top: 10px; }
 </style>

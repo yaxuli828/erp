@@ -8,5 +8,5 @@
 
 <style>
 	h1 { font-size: 1.4rem; }
-	.error { color: #c0392b; }
+	.error { color: #ff4d4f; }
 </style>

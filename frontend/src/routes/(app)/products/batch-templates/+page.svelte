@@ -560,7 +560,7 @@
 	button.primary { background: #1677ff; border-color: #1677ff; color: #fff; }
 	button:disabled { opacity: 0.6; cursor: default; }
 	.muted { color: #999; font-size: 0.85rem; }
-	.error { color: #c0392b; }
+	.error { color: #ff4d4f; }
 	.warn { color: #b45309; background: #fffbeb; border: 1px solid #fde68a; border-radius: 4px; padding: 0.4rem 0.7rem; font-size: 0.85rem; margin: -0.4rem 0 0.8rem; }
 	.tag { padding: 0.1rem 0.5rem; border-radius: 3px; background: #f0f0f0; font-size: 13px; }
 	.pager { display: flex; align-items: center; gap: 0.8rem; margin-top: 0.8rem; font-size: 0.85rem; color: #666; }
@@ -619,7 +619,7 @@
 	.chip-ops button:hover { color: #1677ff; background: #f0f7ff; }
 	.chip-ops button:disabled { opacity: 0.35; cursor: default; }
 	.chip-ops button:disabled:hover { color: #999; background: none; }
-	.chip-del:hover { color: #c0392b !important; background: #fdf0ee !important; }
+	.chip-del:hover { color: #ff4d4f !important; background: #fdf0ee !important; }
 	.opt-add { display: flex; gap: 0.4rem; align-items: center; }
 	.opt-add input { flex: 1; min-width: 0; max-width: 260px; padding: 0.35rem 0.5rem; border: 1px solid #ccc; border-radius: 4px; font-size: 0.8rem; background: #fff; }
 	.opt-add input:focus { outline: none; border-color: #1677ff; }

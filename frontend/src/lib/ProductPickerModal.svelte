@@ -467,7 +467,7 @@
 	.left-card {
 		width: 220px;
 		flex-shrink: 0;
-		border: 1px solid #e8e8e8;
+		border: 1px solid #e5e6eb;
 		border-radius: 6px;
 		overflow-y: auto;
 		padding: 0.5rem;
@@ -518,26 +518,26 @@
 		min-width: 0;
 		display: flex;
 		flex-direction: column;
-		border: 1px solid #e8e8e8;
+		border: 1px solid #e5e6eb;
 		border-radius: 6px;
 		overflow: hidden;
 	}
 	.plist {
 		width: 100%;
 		border-collapse: collapse;
-		font-size: 0.9rem;
+		font-size: 13px;
 		/* 固定列宽：切换分类/搜索/翻页时列宽不随内容抖动（与 DataTable fixed 模式同思路） */
 		table-layout: fixed;
 	}
 	.plist th, .plist td {
 		border-bottom: 1px solid #f0f0f0;
-		padding: 0.4rem 0.6rem;
+		padding: 0.58rem 0.9rem;
 		text-align: left;
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
 	}
-	.plist th { background: #fafafa; font-weight: 600; position: sticky; top: 0; z-index: 1; }
+	.plist th { background: #f5f7fa; color: #666; font-weight: 600; position: sticky; top: 0; z-index: 1; }
 	.col-check { width: 36px; text-align: center; }
 	.plist tr:hover td { background: #f7faff; }
 	.plist tr.dis td { color: #bbb; }
@@ -647,7 +647,7 @@
 	.sel-empty { text-align: center; padding: 1rem; }
 	.sel-del {
 		border: 1px solid #ffccc7;
-		color: #d4380d;
+		color: #ff4d4f;
 		background: #fff;
 		border-radius: 4px;
 		font-size: 0.8rem;
@@ -672,10 +672,10 @@
 		z-index: 100;
 		background: #fff1f0;
 		border: 1px solid #ffccc7;
-		color: #cf1322;
+		color: #ff4d4f;
 		border-radius: 6px;
 		padding: 0.4rem 1rem;
 	}
-	.error { color: #cf1322; }
+	.error { color: #ff4d4f; }
 	.muted { color: #999; }
 </style>

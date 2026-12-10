@@ -438,7 +438,7 @@
 	button:disabled { opacity: 0.6; cursor: default; }
 	.tag { padding: 0.1rem 0.5rem; border-radius: 3px; background: #f0f0f0; font-size: 13px; margin-right: 0.3rem; }
 	.muted { color: #999; font-size: 0.85rem; }
-	.error { color: #c0392b; }
+	.error { color: #ff4d4f; }
 	.overlay { position: fixed; inset: 0; background: rgb(0 0 0 / 0.35); display: flex; align-items: center; justify-content: center; z-index: 50; }
 	.modal { background: #fff; border-radius: 8px; padding: 1.2rem 1.4rem; width: 360px; max-width: 92vw; max-height: 80vh; overflow-y: auto; box-shadow: 0 4px 20px rgb(0 0 0 / 0.18); }
 	.modal h2 { font-size: 1rem; margin: 0 0 0.9rem; }

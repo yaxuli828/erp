@@ -400,7 +400,7 @@
 	.tname { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
 	.tacts { display: flex; gap: 0.25rem; flex-shrink: 0; }
 	.tacts button { padding: 0.05rem 0.35rem; font-size: 0.75rem; border: 1px solid #d9d9d9; border-radius: 3px; background: #fff; color: #1677ff; cursor: pointer; }
-	.tacts button.danger { color: #c0392b; }
+	.tacts button.danger { color: #ff4d4f; }
 	.tacts button:hover { border-color: currentColor; }
 	.right-card { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 	/* 列表内部滚动：表头吸在卡片顶部，滚动条只在右侧列表内 */
@@ -410,10 +410,10 @@
 	button { padding: 0.4rem 0.8rem; border: 1px solid #ccc; border-radius: 4px; background: #f5f5f5; cursor: pointer; }
 	button.primary { background: #1677ff; border-color: #1677ff; color: #fff; }
 	button.primary.small { padding: 0.25rem 0.6rem; font-size: 0.8rem; }
-	button.danger { background: #fff; border-color: #d9d9d9; color: #c0392b; }
+	button.danger { background: #fff; border-color: #d9d9d9; color: #ff4d4f; }
 	button:disabled { opacity: 0.6; cursor: default; }
 	.muted { color: #999; font-size: 0.85rem; }
-	.error { color: #c0392b; }
+	.error { color: #ff4d4f; }
 	.parent-line { font-size: 0.85rem; margin: -0.3rem 0 0.6rem; }
 	.overlay { position: fixed; inset: 0; background: rgb(0 0 0 / 0.35); display: flex; align-items: center; justify-content: center; z-index: 50; }
 	.modal { background: #fff; border-radius: 8px; padding: 1.2rem 1.4rem; width: 360px; max-width: 92vw; box-shadow: 0 4px 20px rgb(0 0 0 / 0.18); }

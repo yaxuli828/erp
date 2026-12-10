@@ -1,15 +1,15 @@
 ---
 version: 1
 name: ERP-design-system
-description: "基于 awesome-design-md 的 Linear 模板，按本项目现状校准的轻量设计系统。ERP 是内部后台管理系统：亮色画布 + 深蓝侧边栏 + Ant Design 蓝主色，信息密度优先。列表/表格文字 13px、行高紧凑、弹窗表单两列网格。本文档供 AI agent 生成 UI 时遵循，数值与现有代码实测一致，冲突时以现有代码为准。"
+description: "基于 awesome-design-md 的 Linear 模板，按本项目现状校准的轻量设计系统。ERP 是内部后台管理系统：亮色画布 + 深蓝顶部导航 + Ant Design 蓝主色，信息密度优先。列表/表格文字 13px、行高紧凑、弹窗表单两列网格。本文档供 AI agent 生成 UI 时遵循，数值与现有代码实测一致，冲突时以现有代码为准。"
 
 colors:
   primary: "#1677ff"
   primary-hover: "#4096ff"
   on-primary: "#ffffff"
-  sidebar: "#001529"
-  sidebar-dropdown: "#002140"
-  sidebar-text: "rgba(255,255,255,0.7)"
+  nav: "#001529"
+  nav-dropdown: "#002140"
+  nav-text: "rgba(255,255,255,0.7)"
   canvas: "#f0f2f5"
   surface: "#ffffff"
   surface-muted: "#f5f5f5"
@@ -134,7 +134,7 @@ components:
 - 禁止引入第二种彩色强调（橙/粉/紫等做装饰）。语义色仅在标签/状态中使用。
 
 ### 表面阶梯
-- **侧边栏** `{colors.sidebar}` (#001529)：深蓝固定导航，文字 `{colors.sidebar-text}`，hover/active 用 `{colors.menu-active-bg}`，下拉菜单 `{colors.sidebar-dropdown}`。
+- **顶部导航** `{colors.nav}` (#001529)：深蓝固定导航，文字 `{colors.nav-text}`，hover/active 用 `{colors.menu-active-bg}`，下拉菜单 `{colors.nav-dropdown}`。
 - **画布** `{colors.canvas}` (#f0f2f5)：内容区背景。
 - **表面** `{colors.surface}` (#fff)：卡片、弹窗、表格。层级靠细线与轻阴影，不靠重投影。
 - **弱表面** `{colors.surface-muted}` (#f5f5f5)：次按钮底色；`{colors.surface-th}` (#f5f7fa)：表头底色。
@@ -190,7 +190,7 @@ components:
 
 ### 表单与弹窗
 - 输入框 4px 圆角、#ccc 边框，focus 时边框变 #1677ff、无 outline。
-- 弹窗 8px 圆角、白底、遮罩 rgba(0,0,0,0.45)；宽弹窗 760px + max-height 88vh 内滚。
+- 弹窗 8px 圆角、白底、遮罩 rgba(0,0,0,0.35)；宽弹窗 760px + max-height 88vh 内滚。
 - 弹窗内多字段两列网格；标签行右端可浮动放置开关类控件（绝对定位，不挤压字段对齐）。
 - Toast：黑底白字圆角，弹窗顶部居中，2.5s 自动消失。
 
