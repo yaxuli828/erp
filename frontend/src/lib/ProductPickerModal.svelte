@@ -107,9 +107,12 @@
 		loadProducts();
 	}
 
-	function changePageSize(e) {
-		pageSize = Number(e.currentTarget.value);
+	// 每页条数用自定义下拉（非原生 select）：原生弹层跟随系统深色模式出现黑底，与浅色规范冲突
+	let sizeOpen = $state(false);
+	function pickSize(n) {
+		pageSize = n;
 		page = 1;
+		sizeOpen = false;
 		loadProducts();
 	}
 
@@ -293,13 +296,20 @@
 					{#if total > 0}
 						<div class="pager">
 							<span>共 {total} 条</span>
-							<label>每页
-								<select onchange={changePageSize}>
-									{#each PAGE_SIZES as n}
-										<option value={n}>{n}</option>
-									{/each}
-								</select>
-							</label>
+							<span class="pg-wrap">每页
+								<button type="button" class="pg-trigger" aria-haspopup="listbox" aria-expanded={sizeOpen} onclick={() => (sizeOpen = !sizeOpen)}>
+									{pageSize}
+									<svg width="10" height="6" viewBox="0 0 10 6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M1 1l4 4 4-4" /></svg>
+								</button>
+								{#if sizeOpen}
+									<span class="pg-mask" onclick={() => (sizeOpen = false)}></span>
+									<span class="pg-menu" role="listbox">
+										{#each PAGE_SIZES as n (n)}
+											<button type="button" role="option" aria-selected={n === pageSize} class:cur={n === pageSize} onclick={() => pickSize(n)}>{n}</button>
+										{/each}
+									</span>
+								{/if}
+							</span>
 							<button disabled={page <= 1} onclick={() => goPage(page - 1)}>上一页</button>
 							{#each pageBtns() as p (p)}
 								<button class:cur={p === page} onclick={() => goPage(p)}>{p}</button>
@@ -564,27 +574,28 @@
 		flex-wrap: wrap;
 		color: #666;
 	}
-	/* 与 Pager 组件同款自定义箭头：箭头贴右缘、与文字间距紧凑 */
-	.pager select {
-		padding: 0.3rem 1.5rem 0.3rem 0.5rem;
-		border: 1px solid #d9d9d9;
-		border-radius: 4px;
-		appearance: none;
-		-webkit-appearance: none;
-		background: #fff url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="10" height="6" viewBox="0 0 10 6"><path d="M1 1l4 4 4-4" fill="none" stroke="%23666" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>') no-repeat right 0.5rem center;
-	}
-	.pager button {
+	/* 与 Pager 组件同款自定义下拉：触发器白底小边框，菜单向上弹、白底浅边框（不跟随系统深色） */
+	.pg-wrap { position: relative; display: inline-flex; align-items: center; gap: 0.4rem; }
+	.pg-trigger { display: inline-flex; align-items: center; gap: 0.5rem; padding: 0.3rem 0.5rem; border: 1px solid #d9d9d9; border-radius: 4px; background: #fff; font-size: 13px; color: #333; cursor: pointer; }
+	.pg-trigger:hover { border-color: #1677ff; }
+	.pg-mask { position: fixed; inset: 0; z-index: 59; }
+	.pg-menu { position: absolute; bottom: calc(100% + 4px); right: 0; z-index: 60; min-width: 76px; display: flex; flex-direction: column; background: #fff; border: 1px solid #e5e6eb; border-radius: 4px; box-shadow: 0 2px 8px rgb(0 0 0 / 0.15); padding: 0.2rem 0; }
+	.pg-menu button { padding: 0.3rem 0.7rem; border: none; background: none; font-size: 13px; color: #333; text-align: left; cursor: pointer; }
+	.pg-menu button:hover { background: #f2f6ff; color: #1677ff; }
+	.pg-menu button.cur { color: #1677ff; font-weight: 600; }
+	/* 仅直接子级按钮套分页按钮样式，避免覆盖触发器与菜单项 */
+	.pager > button {
 		padding: 0.3rem 0.7rem;
 		border: 1px solid #d9d9d9;
 		border-radius: 4px;
 		background: #fff;
 		cursor: pointer;
 	}
-	.pager button:disabled {
+	.pager > button:disabled {
 		opacity: 0.5;
 		cursor: default;
 	}
-	.pager button.cur {
+	.pager > button.cur {
 		background: #1677ff;
 		color: #fff;
 		border-color: #1677ff;
