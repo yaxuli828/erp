@@ -564,11 +564,14 @@
 		flex-wrap: wrap;
 		color: #666;
 	}
+	/* 与 Pager 组件同款自定义箭头：箭头贴右缘、与文字间距紧凑 */
 	.pager select {
-		padding: 0.3rem 0.5rem;
+		padding: 0.3rem 1.5rem 0.3rem 0.5rem;
 		border: 1px solid #d9d9d9;
 		border-radius: 4px;
-		background: #fff;
+		appearance: none;
+		-webkit-appearance: none;
+		background: #fff url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="10" height="6" viewBox="0 0 10 6"><path d="M1 1l4 4 4-4" fill="none" stroke="%23666" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>') no-repeat right 0.5rem center;
 	}
 	.pager button {
 		padding: 0.3rem 0.7rem;

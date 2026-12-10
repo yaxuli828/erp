@@ -24,7 +24,16 @@
 
 <style>
 	.pager { display: flex; align-items: center; justify-content: flex-end; gap: 0.8rem; margin-top: 0.8rem; font-size: 13px; color: #666; }
-	.pager select { padding: 0.3rem 0.5rem; border: 1px solid #ccc; border-radius: 4px; }
+	/* 下拉箭头自定义：appearance:none + 背景 SVG，箭头贴右缘、与文字间距紧凑；
+	   原生箭头位置不可控（浏览器保留的箭头区会把箭头推得偏右） */
+	.pager select {
+		padding: 0.3rem 1.5rem 0.3rem 0.5rem;
+		border: 1px solid #ccc;
+		border-radius: 4px;
+		appearance: none;
+		-webkit-appearance: none;
+		background: #fff url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="10" height="6" viewBox="0 0 10 6"><path d="M1 1l4 4 4-4" fill="none" stroke="%23666" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>') no-repeat right 0.5rem center;
+	}
 	.pager button { padding: 0.3rem 0.7rem; border: 1px solid #d9d9d9; border-radius: 4px; background: #fff; cursor: pointer; }
 	.pager button:disabled { opacity: 0.5; cursor: default; }
 </style>
