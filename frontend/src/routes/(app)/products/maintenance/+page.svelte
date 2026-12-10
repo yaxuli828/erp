@@ -4,6 +4,7 @@
 	import DataTable from '$lib/DataTable.svelte';
 	import Combobox from '$lib/Combobox.svelte';
 	import CategoryTreeSelect from '$lib/CategoryTreeSelect.svelte';
+	import Pager from '$lib/Pager.svelte';
 
 	let cats = $state([]);
 	let products = $state([]);
@@ -39,6 +40,18 @@
 	let addForm = $state({ name: '', category_id: 0, unit: '', spec: '', brand: '', barcode: '', extras: [], multi_unit: false, convRows: [] });
 	let units = $state([]);
 	let unitsOk = $state(false);
+
+	// ---- 分页 ----
+	let page = $state(1);
+	let pageSize = $state(20);
+	const PAGE_SIZES = [20, 50, 100];
+	const totalPages = $derived(Math.max(1, Math.ceil(products.length / pageSize)));
+	const paged = $derived(products.slice((page - 1) * pageSize, page * pageSize));
+	// 数据变短（删除/筛选）时钳制页码，防止停在越界页显示空白
+	$effect(() => {
+		void products.length;
+		if (page > totalPages) page = totalPages;
+	});
 
 	// 弹窗：编辑商品
 	let showEdit = $state(false);
@@ -113,6 +126,7 @@
 
 	function selectCat(c) {
 		selectedId = selectedId === c.id ? 0 : c.id;
+		page = 1;
 		loadProducts();
 	}
 
@@ -480,9 +494,9 @@
 			<input
 				placeholder="搜索商品名称 / 条码 / 规格"
 				bind:value={query}
-				onkeydown={(e) => e.key === 'Enter' && (applied = query, loadProducts())}
+				onkeydown={(e) => e.key === 'Enter' && (applied = query, (page = 1), loadProducts())}
 			/>
-			<button class="search-btn" onclick={() => { applied = query; loadProducts(); }} aria-label="搜索" title="搜索">
+			<button class="search-btn" onclick={() => { applied = query; page = 1; loadProducts(); }} aria-label="搜索" title="搜索">
 				<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
 					<circle cx="11" cy="11" r="7" /><line x1="16.5" y1="16.5" x2="21" y2="21" />
 				</svg>
@@ -515,7 +529,7 @@
 		<div class="tree">
 			<div class="tnode lv0" class:sel={selectedId === 0}>
 				<span class="tspacer"></span>
-				<button type="button" class="tname all" onclick={() => { selectedId = 0; loadProducts(); }}>全部分类</button>
+				<button type="button" class="tname all" onclick={() => { selectedId = 0; page = 1; loadProducts(); }}>全部分类</button>
 			</div>
 			{#each roots as r (r.id)}
 				{@render node(r)}
@@ -528,10 +542,11 @@
 	<div class="right-card">
 		<DataTable
 			columns={PROD_COLUMNS}
-			rows={products}
+			rows={paged}
 			storageKey="products"
 			colsPerm="btn:maintenance:cols"
 			fixed
+			indexOffset={(page - 1) * pageSize}
 			emptyText={applied
 				? '未找到匹配的商品'
 				: selectedId
@@ -541,6 +556,8 @@
 		/>
 	</div>
 </div>
+
+<Pager bind:page bind:pageSize total={products.length} pageSizes={PAGE_SIZES} />
 
 {#if showEdit}
 	<div class="overlay" onclick={() => (showEdit = false)} ondragover={(e) => e.preventDefault()} ondrop={(e) => e.preventDefault()}>

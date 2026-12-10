@@ -3,6 +3,7 @@
 	import { session } from '$lib/session.svelte.js';
 	import DataTable from '$lib/DataTable.svelte';
 	import ImportModal from '$lib/ImportModal.svelte';
+	import Pager from '$lib/Pager.svelte';
 
 	let users = $state([]);
 	let roles = $state([]);
@@ -76,7 +77,6 @@
 		})
 	);
 
-	const PAGE_SIZES = [100, 300, 500, 800];
 	let page = $state(1);
 	let pageSize = $state(100);
 	const totalPages = $derived(Math.max(1, Math.ceil(filteredUsers.length / pageSize)));
@@ -361,17 +361,7 @@
 	/>
 </div>
 
-<div class="pager">
-	<label class="per-page">每页显示
-		<select bind:value={pageSize} onchange={() => (page = 1)}>
-			{#each PAGE_SIZES as s (s)}<option value={s}>{s}</option>{/each}
-		</select>
-	</label>
-	<span>共 {filteredUsers.length} 条</span>
-	<button disabled={page <= 1} onclick={() => page--}>上一页</button>
-	<span>第 {page} / {totalPages} 页</span>
-	<button disabled={page >= totalPages} onclick={() => page++}>下一页</button>
-</div>
+<Pager bind:page bind:pageSize total={filteredUsers.length} />
 
 {#if showImport}
 	<ImportModal
@@ -453,15 +443,11 @@
 	.cb-title { display: block; font-size: 0.85rem; color: #333; font-weight: 600; margin-bottom: 0.4rem; }
 	.cb { display: flex; flex-direction: row; align-items: center; gap: 0.4rem; font-size: 0.85rem; color: #333; margin-bottom: 0.3rem; cursor: pointer; }
 	.cb input { padding: 0; }
-	.pager { display: flex; align-items: center; gap: 0.8rem; margin-top: 0.8rem; font-size: 0.85rem; color: #666; }
 	/* 列表区域按视口高度动态固定，表格内部滚动（表头吸顶），分页条固定在列表下方 */
 	.list-wrap { height: calc(100vh - 260px); min-height: 300px; display: flex; flex-direction: column; }
 	.list-wrap :global(.table-card) { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 	.list-wrap :global(.table-scroll) { flex: 1; min-height: 0; overflow-y: auto; }
 	.list-wrap :global(thead th) { position: sticky; top: 0; z-index: 2; background: #fff; }
-	.pager select { padding: 0.3rem 0.5rem; border: 1px solid #ccc; border-radius: 4px; }
-	.pager button { padding: 0.3rem 0.7rem; border: 1px solid #d9d9d9; border-radius: 4px; background: #fff; cursor: pointer; }
-	.pager button:disabled { opacity: 0.5; cursor: default; }
 	.toast { position: fixed; top: 24px; left: 50%; transform: translateX(-50%); background: rgb(0 0 0 / 0.75); color: #fff; padding: 0.5rem 1.2rem; border-radius: 4px; font-size: 0.9rem; z-index: 100; }
 	.modal { position: relative; }
 	.modal .toast { position: absolute; top: 10px; }

@@ -4,6 +4,7 @@
 	import DataTable from '$lib/DataTable.svelte';
 	import Combobox from '$lib/Combobox.svelte';
 	import ProductPickerModal from '$lib/ProductPickerModal.svelte';
+	import Pager from '$lib/Pager.svelte';
 
 	let list = $state([]);
 	let query = $state('');
@@ -37,7 +38,7 @@
 	let pickerInit = $state({ selected: [], disabledIds: new Set() });
 	let pickerReqSeq = 0;
 
-	const PAGE_SIZES = [100, 300, 500, 800];
+
 	let page = $state(1);
 	let pageSize = $state(100);
 
@@ -424,17 +425,7 @@
 	/>
 </div>
 
-<div class="pager">
-	<label>每页显示
-		<select bind:value={pageSize} onchange={() => (page = 1)}>
-			{#each PAGE_SIZES as s (s)}<option value={s}>{s}</option>{/each}
-		</select>
-	</label>
-	<span>共 {visible.length} 条</span>
-	<button disabled={page <= 1} onclick={() => page--}>上一页</button>
-	<span>第 {page} / {totalPages} 页</span>
-	<button disabled={page >= totalPages} onclick={() => page++}>下一页</button>
-</div>
+<Pager bind:page bind:pageSize total={visible.length} />
 
 {#if showForm}
 	<div class="overlay" onclick={closeForm} ondragover={(e) => e.preventDefault()} ondrop={(e) => e.preventDefault()}>
@@ -563,15 +554,11 @@
 	.error { color: #ff4d4f; }
 	.warn { color: #b45309; background: #fffbeb; border: 1px solid #fde68a; border-radius: 4px; padding: 0.4rem 0.7rem; font-size: 0.85rem; margin: -0.4rem 0 0.8rem; }
 	.tag { padding: 0.1rem 0.5rem; border-radius: 3px; background: #f0f0f0; font-size: 13px; }
-	.pager { display: flex; align-items: center; gap: 0.8rem; margin-top: 0.8rem; font-size: 0.85rem; color: #666; }
 	/* 列表区域按视口高度动态固定，表格内部滚动（表头吸顶），分页条固定在列表下方 */
 	.list-wrap { height: calc(100vh - 260px); min-height: 300px; display: flex; flex-direction: column; }
 	.list-wrap :global(.table-card) { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 	.list-wrap :global(.table-scroll) { flex: 1; min-height: 0; overflow-y: auto; }
 	.list-wrap :global(thead th) { position: sticky; top: 0; z-index: 2; background: #fff; }
-	.pager select { padding: 0.3rem 0.5rem; border: 1px solid #d9d9d9; border-radius: 4px; }
-	.pager button { padding: 0.3rem 0.7rem; border: 1px solid #d9d9d9; border-radius: 4px; background: #fff; cursor: pointer; }
-	.pager button:disabled { opacity: 0.5; cursor: default; }
 	.overlay { position: fixed; inset: 0; background: rgb(0 0 0 / 0.35); display: flex; align-items: center; justify-content: center; z-index: 50; }
 	.modal { background: #fff; border-radius: 8px; padding: 1.2rem 1.4rem; width: 360px; max-width: 92vw; box-shadow: 0 4px 20px rgb(0 0 0 / 0.18); position: relative; }
 	.modal h2 { font-size: 1rem; margin: 0 0 0.9rem; }

@@ -3,6 +3,7 @@
 	import { session } from '$lib/session.svelte.js';
 	import DataTable from '$lib/DataTable.svelte';
 	import ImportModal from '$lib/ImportModal.svelte';
+	import Pager from '$lib/Pager.svelte';
 
 	let cats = $state([]);
 	let error = $state('');
@@ -28,6 +29,18 @@
 			return !q || c.name.includes(q);
 		})
 	);
+
+	// ---- 分页 ----
+	let page = $state(1);
+	let pageSize = $state(20);
+	const PAGE_SIZES = [20, 50, 100];
+	const totalPages = $derived(Math.max(1, Math.ceil(filteredCats.length / pageSize)));
+	const pagedCats = $derived(filteredCats.slice((page - 1) * pageSize, page * pageSize));
+	// 数据变短（删除/搜索）时钳制页码，防止停在越界页显示空白
+	$effect(() => {
+		void filteredCats.length;
+		if (page > totalPages) page = totalPages;
+	});
 
 	const tree = $derived([...cats].sort((a, b) => a.level - b.level || a.id - b.id));
 	const roots = $derived(tree.filter((c) => !c.parent_id));
@@ -276,9 +289,9 @@
 				<input
 					placeholder="搜索分类名称"
 					bind:value={query}
-					onkeydown={(e) => e.key === 'Enter' && (applied = query)}
+					onkeydown={(e) => e.key === 'Enter' && (applied = query, (page = 1))}
 				/>
-				<button class="search-btn" onclick={() => (applied = query)} aria-label="搜索" title="搜索">
+				<button class="search-btn" onclick={() => (applied = query, (page = 1))} aria-label="搜索" title="搜索">
 					<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
 						<circle cx="11" cy="11" r="7" /><line x1="16.5" y1="16.5" x2="21" y2="21" />
 					</svg>
@@ -315,14 +328,17 @@
 	<div class="right-card">
 		<DataTable
 			columns={CAT_COLUMNS}
-			rows={filteredCats}
+			rows={pagedCats}
 			storageKey="categories"
 			colsPerm="btn:categories:cols"
+			indexOffset={(page - 1) * pageSize}
 			emptyText={applied ? '未找到匹配的分类' : '暂无分类，请先在左侧新增'}
 			renderCell={catCell}
 		/>
 	</div>
 </div>
+
+<Pager bind:page bind:pageSize total={filteredCats.length} pageSizes={PAGE_SIZES} />
 
 {#if showImport}
 	<ImportModal
