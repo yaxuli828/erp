@@ -217,7 +217,9 @@
 <style>
 	.table-card { background: #fff; border-radius: 8px; box-shadow: 0 1px 4px rgb(0 0 0 / 0.06); position: relative; }
 	/* 横向溢出滚动放在内层，保证齿轮按钮固定在卡片右上角、不随表格滚走 */
-	.table-scroll { overflow-x: auto; }
+	/* scrollbar-gutter: stable 常留滚动条占位：切换分类/搜索时滚动条出现或消失
+	   不再引起表格宽度 15px 跳变（表头与列整体「漂移」） */
+	.table-scroll { overflow-x: auto; scrollbar-gutter: stable; }
 	/* 齿轮右偏移预留滚动条宽度（约 15px），有纵向滚动条时不被遮挡；末列表头同步加 padding 避让 */
 	.with-gear thead th:last-child { padding-right: 3.3rem; }
 	.gear-btn { position: absolute; top: 0.55rem; right: 1.5rem; background: none; border: none; padding: 2px; cursor: pointer; color: #999; display: inline-flex; z-index: 5; }
