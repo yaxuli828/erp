@@ -218,8 +218,9 @@
 	.table-card { background: #fff; border-radius: 8px; box-shadow: 0 1px 4px rgb(0 0 0 / 0.06); position: relative; }
 	/* 横向溢出滚动放在内层，保证齿轮按钮固定在卡片右上角、不随表格滚走 */
 	.table-scroll { overflow-x: auto; }
-	.with-gear thead th:last-child { padding-right: 2.4rem; }
-	.gear-btn { position: absolute; top: 0.55rem; right: 0.6rem; background: #f5f7fa; border: none; padding: 2px; cursor: pointer; color: #999; display: inline-flex; z-index: 5; }
+	/* 齿轮右偏移预留滚动条宽度（约 15px），有纵向滚动条时不被遮挡；末列表头同步加 padding 避让 */
+	.with-gear thead th:last-child { padding-right: 3.3rem; }
+	.gear-btn { position: absolute; top: 0.55rem; right: 1.5rem; background: #f5f7fa; border: none; padding: 2px; cursor: pointer; color: #999; display: inline-flex; z-index: 5; }
 	.gear-btn:hover { color: #1677ff; }
 	table { border-collapse: separate; border-spacing: 0; width: 100%; }
 	/* 固定列宽模式：列宽由首行/col 显式宽度决定，不随内容变化（切换分类/搜索/翻页时列宽稳定不抖动）；
