@@ -71,7 +71,7 @@ try {
 	);
 	check('文件内重复计入 errors', r.items.length === 1 && r.errors.length === 1);
 
-	// 5. 库内已存在 → warning（仍可导入但提示跳过）
+	// 5. 库内已存在 → error（阻断导入，与后端口径一致）
 	r = parseUnitRows(
 		[
 			['名称', '别名'],
@@ -79,7 +79,7 @@ try {
 		],
 		new Set(['米'])
 	);
-	check('已存在计入 warnings', r.warnings.length === 1 && r.items.length === 1);
+	check('已存在计入 errors 阻断', r.errors.length === 1 && r.items.length === 0);
 
 	// 6. 空文件
 	r = parseUnitRows([], new Set());

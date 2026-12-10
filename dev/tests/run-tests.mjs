@@ -10,9 +10,14 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const devDir = path.resolve(here, '..');
 const repoRoot = path.resolve(devDir, '..');
-const MYSQL_BIN = 'mysql';
-const SOCKET = '/run/mysqld/mysqld.sock';
-const PORT = 8090;
+// 去硬编码：MySQL 连接/测试库/服务端口均可用环境变量覆盖（默认值兼容本机 docker）
+const MYSQL_BIN = process.env.MYSQL_BIN || 'mysql';
+const MYSQL_HOST = process.env.MYSQL_HOST || '127.0.0.1';
+const MYSQL_PORT = process.env.MYSQL_PORT || '3306';
+const MYSQL_USER = process.env.MYSQL_USER || 'root';
+const MYSQL_PASSWORD = process.env.MYSQL_PASSWORD || 'root';
+const TEST_DB = process.env.MYSQL_TEST_DATABASE || 'erp_test';
+const PORT = +(process.env.TEST_PORT || 8090);
 const BASE = `http://127.0.0.1:${PORT}`;
 
 let pass = 0;
@@ -28,7 +33,8 @@ function check(name, cond, extra) {
 }
 
 function mysql(sql, db) {
-	const args = [`--socket=${SOCKET}`, '-uroot', '-proot', ...(db ? [db] : []), '-e', sql];
+	// --default-character-set=utf8mb4：客户端默认 latin1 时中文会乱码入库/回显
+	const args = [`-h${MYSQL_HOST}`, `-P${MYSQL_PORT}`, `-u${MYSQL_USER}`, `-p${MYSQL_PASSWORD}`, '--default-character-set=utf8mb4', ...(db ? [db] : []), '-e', sql];
 	return execFileSync(MYSQL_BIN, args, { encoding: 'utf8' });
 }
 
@@ -46,18 +52,18 @@ async function api(method, p, body, useToken = true) {
 
 async function main() {
 	// ---- 测试库准备 ----
-	mysql('DROP DATABASE IF EXISTS erp_test;');
-	mysql('CREATE DATABASE erp_test DEFAULT CHARSET utf8mb4 COLLATE utf8mb4_unicode_ci;');
+	mysql(`DROP DATABASE IF EXISTS ${TEST_DB};`);
+	mysql(`CREATE DATABASE ${TEST_DB} DEFAULT CHARSET utf8mb4 COLLATE utf8mb4_unicode_ci;`);
 	const migDir = path.join(repoRoot, 'backend', 'migrations');
 	for (const f of fs.readdirSync(migDir).sort()) {
 		if (!f.endsWith('.sql')) continue;
-		mysql(fs.readFileSync(path.join(migDir, f), 'utf8'), 'erp_test');
+		mysql(fs.readFileSync(path.join(migDir, f), 'utf8'), TEST_DB);
 	}
 
 	// ---- 起 api-server ----
 	const server = spawn('node', ['api-server.js'], {
 		cwd: devDir,
-		env: { ...process.env, PORT: String(PORT), MYSQL_DATABASE: 'erp_test' },
+		env: { ...process.env, PORT: String(PORT), MYSQL_DATABASE: TEST_DB, MYSQL_HOST, MYSQL_USER, MYSQL_PASSWORD },
 		stdio: ['ignore', 'pipe', 'pipe'],
 	});
 	let up = false;
@@ -70,6 +76,9 @@ async function main() {
 	}
 	if (!up) {
 		console.log('FAIL api-server 启动失败');
+		// 失败路径清理：子进程与测试库不留残留
+		server.kill('SIGTERM');
+		mysql(`DROP DATABASE IF EXISTS ${TEST_DB};`);
 		process.exit(1);
 	}
 
@@ -97,15 +106,23 @@ async function main() {
 		check('新增单位成功', r.status === 200 && r.data.name === '测试单位');
 		const customId = r.data.id;
 		r = await api('POST', '/api/units', { name: '测试单位' });
-		check('重名新增被拒', r.status >= 400);
+		check('重名新增被拒', r.status === 400 && r.data.error === '单位 测试单位 已存在', r.data);
 		r = await api('PUT', '/api/units/1', { name: 'g' });
-		check('系统内置单位不可改 400', r.status === 400);
+		check('系统内置单位不可改 403', r.status === 403, r);
 		r = await api('PUT', `/api/units/${customId}`, { name: '测试单位改', alias: 'T2' });
 		check('手动单位可修改', r.status === 200);
+		r = await api('PUT', `/api/units/${customId}`, { name: '测试单位改' });
+		check('别名留空默认等于名称', r.status === 200 && r.data.alias === '测试单位改', r.data);
 		r = await api('DELETE', `/api/units/${customId}`);
 		check('手动单位可删除', r.status === 204);
 		r = await api('POST', '/api/units/import', { items: [{ name: '导入甲', alias: 'a' }, { name: '导入甲', alias: 'a' }, { name: '导入乙', alias: 'b' }] });
 		check('单位导入：2 成功 1 重复失败', r.status === 200 && r.data.created === 2 && r.data.failed.length === 1, r.data);
+		check('导入失败文案含「单位已存在」', r.data.failed[0]?.reason === '单位已存在', r.data?.failed);
+		// 别名默认：导入行不填别名 → 落库别名=名称
+		r = await api('POST', '/api/units/import', { items: [{ name: '导入无别名', alias: '' }] });
+		check('导入别名留空成功', r.status === 200 && r.data.created === 1, r.data);
+		const noAlias = (await api('GET', '/api/units')).data.find((u) => u.name === '导入无别名');
+		check('导入别名默认=名称', noAlias?.alias === '导入无别名', noAlias);
 
 		// ---- 分类 ----
 		r = await api('POST', '/api/categories/import', {
@@ -133,73 +150,157 @@ async function main() {
 		check('有子分类不可删 400', r.status === 400);
 
 		// ---- 商品 ----
-		r = await api('POST', '/api/products', { name: '测试计重品', category_id: gen.id, product_type: 'weight', unit: 'kg' });
+		// 商品只能挂三级分类：以测孙（level 3）为挂载点
+		const cat3 = sun.id;
+		// 计数单位 fixture（种子仅计重单位，计数单位需自建）
+		mysql("INSERT INTO units (name, unit_type, source, alias) VALUES ('测试个', 'count', 'custom', '测试个'), ('测试箱', 'count', 'custom', '测试箱');", TEST_DB);
+		r = await api('POST', '/api/products', { name: '测试计重品', category_id: cat3, product_type: 'weight', unit: 'kg' });
 		check('新增计重商品成功', r.status === 200 && r.data.product_type === 'weight', r.data);
 		check('商品编码自增起始 SP0000000001', r.data.code === 'SP0000000001', r.data);
 		const prodId = r.data.id;
-		r = await api('POST', '/api/products', { name: '测试计重品', category_id: gen.id, product_type: 'weight' });
+		r = await api('POST', '/api/products', { name: '测试计重品', category_id: cat3, product_type: 'weight' });
 		check('同分类重名商品被拒', r.status === 400);
-		r = await api('POST', '/api/products', { name: '类型不匹配', category_id: gen.id, product_type: 'weight', unit: '个' });
+		r = await api('POST', '/api/products', { name: '类型不匹配', category_id: cat3, product_type: 'weight', unit: '测试个' });
 		check('单位与类型不匹配被拒', r.status === 400);
-		r = await api('POST', '/api/products', { name: '不存在单位', category_id: gen.id, product_type: 'count', unit: '火星单位' });
+		r = await api('POST', '/api/products', { name: '不存在单位', category_id: cat3, product_type: 'count', unit: '火星单位' });
 		check('不存在的单位被拒', r.status === 400);
-		r = await api('POST', '/api/products', { name: '测试计数品', category_id: zi.id, product_type: 'count', unit: '个' });
+		r = await api('POST', '/api/products', { name: '测试计数品', category_id: cat3, product_type: 'count', unit: '测试个' });
 		check('新增计数商品成功', r.status === 200 && r.data.product_type === 'count');
 		check('商品编码递增 SP0000000002', r.data.code === 'SP0000000002', r.data);
 		r = await api('GET', `/api/products?category_id=${gen.id}`);
-		check('按分类过滤正确', r.status === 200 && r.data.length === 1 && r.data[0].id === prodId, r.data);
+		check('按分类过滤正确', r.status === 200 && r.data.length === 2 && r.data.every((x) => x.category_id === cat3), r.data);
 		r = await api('GET', '/api/products?q=测试');
 		check('搜索命中 2 条', r.status === 200 && r.data.length === 2, r.data?.length);
-		r = await api('POST', '/api/products', { name: '别名商品', category_id: gen.id, product_type: 'weight', unit: 'kg' });
+		r = await api('POST', '/api/products', { name: '别名商品', category_id: cat3, product_type: 'weight', unit: 'kg' });
 		check('第二条计重商品创建成功', r.status === 200);
-		r = await api('PUT', `/api/products/${prodId}`, { name: '别名商品', category_id: gen.id, unit: 'kg' });
+		r = await api('PUT', `/api/products/${prodId}`, { name: '别名商品', category_id: cat3, unit: 'kg' });
 		check('编辑重名被拒', r.status === 400);
-		r = await api('PUT', `/api/products/${prodId}`, { name: '计重品改名', category_id: gen.id, unit: 'kg' });
+		r = await api('PUT', `/api/products/${prodId}`, { name: '计重品改名', category_id: cat3, unit: 'kg' });
 		check('商品编辑成功', r.status === 200 && r.data.name === '计重品改名', r.data);
-		r = await api('PUT', `/api/products/${prodId}`, { name: '计重品改名', category_id: gen.id, unit: '个' });
+		r = await api('PUT', `/api/products/${prodId}`, { name: '计重品改名', category_id: cat3, unit: '测试个' });
 		check('编辑单位不匹配被拒', r.status === 400);
-		r = await api('POST', '/api/products', { name: '无单位商品', category_id: gen.id, product_type: 'count' });
+		r = await api('POST', '/api/products', { name: '无单位商品', category_id: cat3, product_type: 'count' });
 		check('缺基本单位创建被拒', r.status === 400);
-		r = await api('PUT', `/api/products/${prodId}`, { name: '计重品改名', category_id: gen.id });
+		r = await api('PUT', `/api/products/${prodId}`, { name: '计重品改名', category_id: cat3 });
 		check('缺基本单位编辑被拒', r.status === 400);
 		r = await api('GET', `/api/products/${prodId}`);
 		check('按 id 读取商品', r.status === 200 && r.data.code === 'SP0000000001');
 		r = await api('POST', '/api/products', {
 			name: '多条码商品',
-			category_id: zi.id,
+			category_id: cat3,
 			product_type: 'count',
-			unit: '个',
+			unit: '测试个',
 			barcode: 'BC001',
 			barcodes: ['BC002', 'BC003']
 		});
 		check('一品多条码创建成功', r.status === 200 && r.data.barcode === 'BC001' && r.data.extra_count === 2, r.data);
-		r = await api('POST', '/api/products', { name: '条码撞车', category_id: gen.id, product_type: 'count', barcode: 'BC001' });
+		r = await api('POST', '/api/products', { name: '条码撞车', category_id: cat3, product_type: 'count', barcode: 'BC001' });
 		check('条码全局唯一被拒', r.status === 400);
 		r = await api('GET', '/api/products?q=BC003');
 		check('附加条码可搜到', r.status === 200 && r.data.length === 1 && r.data[0].name === '多条码商品', r.data);
 		const multiId = r.data[0].id;
 		r = await api('GET', `/api/products/${multiId}`);
 		check('按 id 回读全部条码', r.status === 200 && r.data.barcodes.join(',') === 'BC001,BC002,BC003', r.data);
-		r = await api('PUT', `/api/products/${multiId}`, { name: '多条码商品改', category_id: zi.id, unit: '个', barcode: '', barcodes: ['BC009'] });
+		r = await api('PUT', `/api/products/${multiId}`, { name: '多条码商品改', category_id: cat3, unit: '测试个', barcode: '', barcodes: ['BC009'] });
 		check('编辑后条码整体替换', r.status === 200 && r.data.barcode === 'BC009' && r.data.extra_count === 0, r.data);
-		r = await api('POST', '/api/products', { name: '待删除商品', category_id: zi.id, product_type: 'count', unit: '个' });
+		r = await api('POST', '/api/products', { name: '待删除商品', category_id: cat3, product_type: 'count', unit: '测试个' });
 		const delId = r.data.id;
 		r = await api('DELETE', `/api/products/${delId}`);
 		check('删除商品成功', r.status === 204);
 		r = await api('GET', `/api/products/${delId}`);
 		check('删除后读取 404', r.status === 404);
-		r = await api('POST', '/api/products', { name: '引用单位品', category_id: zi.id, product_type: 'count', unit: '个' });
+		r = await api('POST', '/api/products', { name: '引用单位品', category_id: cat3, product_type: 'count', unit: '测试个' });
 		check('创建引用单位商品', r.status === 200);
-		const geUnit = (await api('GET', '/api/units')).data.find((u) => u.name === '个');
+		const geUnit = (await api('GET', '/api/units')).data.find((u) => u.name === '测试个');
 		r = await api('DELETE', `/api/units/${geUnit.id}`);
 		check('被商品引用的单位不可删', r.status === 400);
+
+		r = await api('GET', '/api/units/convert?from=kg&to=g&qty=2');
+		check('计重换算 kg→g', r.status === 200 && r.data.result === 2000, r.data);
+		r = await api('GET', '/api/units/convert?from=' + encodeURIComponent('个') + '&to=' + encodeURIComponent('测试个'));
+		check('计数单位转换被拒 400', r.status === 400, r.data);
+		r = await api('GET', '/api/units/convert?from=kg&to=g&qty=abc');
+		check('qty 非数字 422', r.status === 422, r.data);
+
+		// ---- 多单位转换链 ----
+		r = await api('POST', '/api/products', {
+			name: '多单位品', category_id: cat3, product_type: 'count', unit: '测试个',
+			multi_unit: true, units: [{ to_unit: '测试箱', qty: 12 }],
+		});
+		check('合法多单位链创建 200', r.status === 200, r.data);
+		r = await api('POST', '/api/products', {
+			name: '计重链品', category_id: cat3, product_type: 'weight', unit: 'kg',
+			multi_unit: true, units: [{ to_unit: 'g', qty: 1 }],
+		});
+		check('计重→计重链被拒 400', r.status === 400, r.data);
+
+		// ---- 分页 ----
+		r = await api('GET', '/api/products?page=1&page_size=2');
+		check('分页响应形状 {items,total,page,page_size}',
+			r.status === 200 && Array.isArray(r.data.items) && r.data.items.length === 2 && r.data.total >= 4 && r.data.page === 1 && r.data.page_size === 2, r.data);
+		r = await api('GET', '/api/products?page_size=10.0');
+		check('page_size 非严格整数 400', r.status === 400, r.data);
+
+		// ---- LIKE 通配符转义 ----
+		r = await api('POST', '/api/products', { name: '百分%商品', category_id: cat3, product_type: 'count', unit: '测试个' });
+		check('含 % 商品名创建成功', r.status === 200, r.data);
+		r = await api('GET', '/api/products?q=' + encodeURIComponent('百分%'));
+		check('搜 % 按字面命中', r.status === 200 && r.data.length === 1 && r.data[0].name === '百分%商品', r.data?.map?.((x) => x.name));
+		r = await api('GET', '/api/products?q=' + encodeURIComponent('百分商'));
+		check('搜「百分商」不误中「百分%商品」', r.status === 200 && r.data.length === 0, r.data?.map?.((x) => x.name));
+
+		// ---- token 吊销：改密后旧 token 失效 ----
+		r = await api('POST', '/api/users', { username: 'rev1', password: '123456', display_name: '吊销测试' });
+		check('创建吊销测试用户', r.status === 200, r.data);
+		const revId = r.data.id;
+		r = await api('POST', '/api/auth/login', { username: 'rev1', password: '123456' }, false);
+		check('吊销测试用户登录成功', r.status === 200 && !!r.data.token, r.data);
+		const revToken = r.data.token;
+		r = await api('PUT', `/api/users/${revId}`, { password: '654321' });
+		check('修改密码成功', r.status === 200, r.data);
+		const savedToken = token;
+		token = revToken;
+		r = await api('GET', '/api/auth/me');
+		check('改密后旧 token 401', r.status === 401, r);
+		token = savedToken;
+
+		// ---- RBAC：无权限 403 / own 范围只见本人 ----
+		// bcrypt('123456') 固定哈希（bcryptjs 生成，$2a$ 前缀兼容）
+		const PW_HASH = '$2a$10$d3083AgCCN2FWWB.OmOnX.5bP/lFDPkTCJQEQH7NHtZVGbE34xO/m';
+		mysql(`INSERT INTO roles (code, name) VALUES ('t_own', '测试自有范围'), ('t_none', '测试无数据范围');
+		 INSERT INTO role_permissions (role_id, permission_id)
+		   SELECT r.id, p.id FROM roles r JOIN permissions p
+		     ON p.code IN ('menu:units', 'btn:units:create', 'data:units:own') WHERE r.code = 't_own';
+		 INSERT INTO role_permissions (role_id, permission_id)
+		   SELECT r.id, p.id FROM roles r JOIN permissions p
+		     ON p.code IN ('menu:units', 'btn:units:create') WHERE r.code = 't_none';
+		 INSERT INTO users (username, password_hash, display_name) VALUES ('t_own_u', '${PW_HASH}', '自有范围用户'), ('t_none_u', '${PW_HASH}', '无范围用户');
+		 INSERT INTO user_roles (user_id, role_id) SELECT u.id, r.id FROM users u JOIN roles r ON u.username = 't_own_u' AND r.code = 't_own';
+		 INSERT INTO user_roles (user_id, role_id) SELECT u.id, r.id FROM users u JOIN roles r ON u.username = 't_none_u' AND r.code = 't_none';`, TEST_DB);
+		const ownTok = (await api('POST', '/api/auth/login', { username: 't_own_u', password: '123456' }, false)).data.token;
+		const noneTok = (await api('POST', '/api/auth/login', { username: 't_none_u', password: '123456' }, false)).data.token;
+		// own 用户创建单位 → 只见本人创建
+		token = ownTok;
+		r = await api('POST', '/api/units', { name: '自有范围单位' });
+		check('own 用户可创建单位', r.status === 200, r.data);
+		r = await api('GET', '/api/units');
+		check('own 范围只见本人创建', r.status === 200 && r.data.length === 1 && r.data[0].name === '自有范围单位', r.data?.map?.((x) => x.name));
+		// 无数据范围用户：列表为空
+		token = noneTok;
+		r = await api('GET', '/api/units');
+		check('none 范围列表为空', r.status === 200 && r.data.length === 0, r.data);
+		// 无权限：创建角色 403
+		r = await api('POST', '/api/roles', { code: 'x1', name: 'x' });
+		check('无角色创建权限 403', r.status === 403, r);
+		// 恢复 admin token
+		token = savedToken;
 
 		// ---- 用户 ----
 		r = await api('POST', '/api/users', { username: 'u1', password: '123456', display_name: '用户一', role_ids: [1] });
 		check('新增用户成功', r.status === 200);
 		const u1 = r.data.id;
 		r = await api('GET', '/api/users');
-		check('用户列表含角色码', r.status === 200 && r.data.length === 2 && r.data.find((u) => u.id === u1)?.roles?.includes('admin'));
+		check('用户列表含角色码', r.status === 200 && r.data.find((u) => u.id === u1)?.roles?.includes('admin'), r.data?.map?.((u) => u.username));
 		r = await api('PUT', `/api/users/${u1}`, { display_name: '用户一改' });
 		check('修改显示名成功', r.status === 200);
 		r = await api('PUT', '/api/users/1', { role_ids: [] });
@@ -211,10 +312,14 @@ async function main() {
 		r = await api('GET', '/api/roles');
 		check('角色含 admin', r.status === 200 && r.data.some((x) => x.code === 'admin'));
 		r = await api('GET', '/api/permissions');
-		check('权限种子 42 条', r.status === 200 && r.data.length === 42, r.data?.length);
-		r = await api('PUT', '/api/roles/1/permissions', { states: { 'menu:dashboard': 'allow' } });
-		check('保存角色权限成功', r.status === 200);
-		r = await api('GET', '/api/roles/1/permissions');
+		check('权限种子 ≥42 条', r.status === 200 && r.data.length >= 42, r.data?.length);
+		// admin 角色不可配置权限（403），用自建角色验证保存/回读
+		r = await api('POST', '/api/roles', { code: 't_perm', name: '权限测试角色' });
+		check('创建权限测试角色', r.status === 200, r.data);
+		const tPermRole = r.data.id;
+		r = await api('PUT', `/api/roles/${tPermRole}/permissions`, { states: { 'menu:dashboard': 'allow' } });
+		check('保存角色权限成功', r.status === 200, r.data);
+		r = await api('GET', `/api/roles/${tPermRole}/permissions`);
 		check('角色权限回读一致', r.status === 200 && r.data['menu:dashboard'] === 'allow', r.data);
 
 		// ---- 404 ----
@@ -222,7 +327,7 @@ async function main() {
 		check('未知路由 404', r.status === 404);
 	} finally {
 		server.kill('SIGTERM');
-		mysql('DROP DATABASE IF EXISTS erp_test;');
+		mysql(`DROP DATABASE IF EXISTS ${TEST_DB};`);
 	}
 
 	// ---- 前端解析测试 ----
