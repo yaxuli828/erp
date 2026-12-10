@@ -18,6 +18,11 @@
 	let showBcModal = $state(false);
 	// 当前编辑的表单引用：新增/编辑共用同一个子弹窗，bcTarget 指向对应 form
 	let bcTarget = $state(null);
+	// 关闭子弹窗时过滤空条目：点「+ 添加」但没填内容不算新增一条附加条码
+	function closeBc() {
+		if (bcTarget) bcTarget.extras = bcTarget.extras.filter((s) => s.trim());
+		showBcModal = false;
+	}
 	let expanded = $state({});
 	let selectedId = $state(0);
 	let query = $state('');
@@ -637,7 +642,7 @@
 
 {#if showBcModal && bcTarget}
 	<!-- 附加条码子弹窗：叠在主弹窗之上，z-index 更高；点遮罩或关闭按钮收回 -->
-	<div class="overlay bc-overlay" onclick={() => (showBcModal = false)} ondragover={(e) => e.preventDefault()} ondrop={(e) => e.preventDefault()}>
+	<div class="overlay bc-overlay" onclick={closeBc} ondragover={(e) => e.preventDefault()} ondrop={(e) => e.preventDefault()}>
 		<div class="modal bc-modal" role="dialog" aria-modal="true" onclick={(e) => e.stopPropagation()}>
 			<h2>附加条码</h2>
 			{#each bcTarget.extras as _bc, i (i)}
@@ -649,7 +654,7 @@
 			<button type="button" class="bc-add" onclick={() => bcTarget.extras.push('')}>+ 添加</button>
 			<div class="actions">
 				<span class="spacer"></span>
-				<button type="button" class="primary" onclick={() => (showBcModal = false)}>完成</button>
+				<button type="button" class="primary" onclick={closeBc}>完成</button>
 			</div>
 		</div>
 	</div>
