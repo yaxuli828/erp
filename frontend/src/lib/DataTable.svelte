@@ -155,7 +155,7 @@
 				<tr>
 					{#if showIndex}<th style={fixed ? `width:${indexWidth}` : undefined}>序号</th>{/if}
 					{#each shownCols as col (col.key)}
-						<th style={fixed && col.width ? `width:${col.width}` : undefined}>{col.label}</th>
+						<th class:c-center={col.center} style={fixed && col.width ? `width:${col.width}` : undefined}>{col.label}</th>
 					{/each}
 					{#if opsCol && hasRows}<th style={fixed ? `width:${opsWidth}` : undefined}>操作</th>{/if}
 				</tr>
@@ -166,7 +166,7 @@
 						<tr>
 							{#if showIndex}<td>{indexOffset + i + 1}</td>{/if}
 							{#each shownCols as col (col.key)}
-								<td>{@render renderCell({ row, col })}</td>
+								<td class:c-center={col.center}>{@render renderCell({ row, col })}</td>
 							{/each}
 							{#if opsCol}
 								<td class="ops">{@render renderCell({ row, col: opsCol })}</td>

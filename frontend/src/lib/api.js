@@ -15,6 +15,12 @@ export function clearToken() {
 	localStorage.removeItem(TOKEN_KEY);
 }
 
+// 时间显示格式化：后端返回 "2026-01-02T12:33:45"，列表页统一显示到分钟（2026-01-02 12:33）
+export function fmtDT(s) {
+	if (!s) return '-';
+	return String(s).replace('T', ' ').slice(0, 16);
+}
+
 // 401 统一处理：清令牌 + 清会话 + 去抖跳转登录页（并发多个 401 只跳一次）
 let redirecting = false;
 function handleUnauthorized() {

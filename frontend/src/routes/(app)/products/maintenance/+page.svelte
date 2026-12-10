@@ -1,5 +1,5 @@
 <script>
-	import { api } from '$lib/api';
+	import { api, fmtDT } from '$lib/api';
 	import { session } from '$lib/session.svelte.js';
 	import DataTable from '$lib/DataTable.svelte';
 	import Combobox from '$lib/Combobox.svelte';
@@ -345,22 +345,22 @@
 		);
 	}
 
-	// 列宽为百分比（配合 DataTable fixed 模式）：序号 4% + 以下 96% = 100%，
-	// 固定列宽后切换左侧分类/搜索时列宽不再随内容抖动
+	// 列宽为百分比（配合 DataTable fixed 模式）：合计 100%，按单元格内容实际宽度分配——
+	// 条码显示齐全、人名列够四字中文、时间列显示到分钟（16 字符）不浪费空间
 	const PROD_COLUMNS = [
-		{ key: 'code', label: '商品编码', width: '9%' },
-		{ key: 'name', label: '商品名称', width: '11%' },
+		{ key: 'code', label: '商品编码', width: '10%' },
+		{ key: 'name', label: '商品名称', width: '12.5%' },
 		{ key: 'category_name', label: '分类', width: '8%' },
-		{ key: 'product_type', label: '类型', width: '6%' },
-		{ key: 'unit', label: '基本单位', width: '5%' },
-		{ key: 'spec', label: '规格', width: '7%' },
-		{ key: 'brand', label: '品牌', width: '5%' },
-		{ key: 'multi_unit', label: '多单位', width: '4%' },
-		{ key: 'barcode', label: '条码', width: '8%' },
+		{ key: 'product_type', label: '类型', width: '5.5%', center: true },
+		{ key: 'unit', label: '基本单位', width: '5.5%' },
+		{ key: 'spec', label: '规格', width: '7.5%' },
+		{ key: 'brand', label: '品牌', width: '5.5%' },
+		{ key: 'multi_unit', label: '多单位', width: '5%', center: true },
+		{ key: 'barcode', label: '条码', width: '10.5%' },
 		{ key: 'created_by', label: '建立人', width: '6%' },
-		{ key: 'created_at', label: '建立时间', width: '10%' },
+		{ key: 'created_at', label: '建立时间', width: '11%' },
 		{ key: 'updated_by', label: '修改人', width: '6%' },
-		{ key: 'updated_at', label: '最后修改时间', width: '11%' }
+		{ key: 'updated_at', label: '最后修改时间', width: '10%' }
 	];
 
 	load();
@@ -382,14 +382,14 @@
 	{:else if col.key === 'spec'}{row.spec || '-'}
 	{:else if col.key === 'brand'}{row.brand || '-'}
 	{:else if col.key === 'multi_unit'}
-		{#if row.multi_unit}<span class="tag tag-c">是</span>{:else}<span class="tag tag-n">否</span>{/if}
+		<span class="tag {row.multi_unit ? 'tag-c' : 'tag-n'}">{row.multi_unit ? '是' : '否'}</span>
 	{:else if col.key === 'barcode'}
 		{row.barcode || '-'}
 		{#if row.extra_count > 0}<span class="bc-more" title="另有 {row.extra_count} 条附加条码">+{row.extra_count}</span>{/if}
 	{:else if col.key === 'created_by'}{row.created_by || '-'}
-	{:else if col.key === 'created_at'}{row.created_at || '-'}
+	{:else if col.key === 'created_at'}{fmtDT(row.created_at)}
 	{:else if col.key === 'updated_by'}{row.updated_by || '-'}
-	{:else if col.key === 'updated_at'}{row.updated_at || '-'}
+	{:else if col.key === 'updated_at'}{fmtDT(row.updated_at)}
 	{/if}
 {/snippet}
 
@@ -719,6 +719,9 @@
 	.right-card :global(.table-card) { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 	.right-card :global(.table-scroll) { flex: 1; min-height: 0; overflow-y: auto; }
 	.right-card :global(thead th) { position: sticky; top: 0; z-index: 2; background: #fff; }
+	/* 类型/多单位列：表头与单元格内容水平居中（标签列） */
+	.right-card :global(td.c-center) { text-align: center; }
+	.right-card :global(th.c-center) { text-align: center; }
 	.codelink { background: none; border: none; padding: 0; color: #1677ff; text-decoration: underline; cursor: pointer; font: inherit; }
 	.codelink:hover { color: #4096ff; }
 	.tag { display: inline-block; padding: 0.1rem 0.5rem; border-radius: 3px; font-size: 13px; }
