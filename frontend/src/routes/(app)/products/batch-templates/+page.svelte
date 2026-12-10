@@ -35,8 +35,9 @@
 	// ---- 绑定商品（公共组件 ProductPickerModal）----
 	let showPicker = $state(false);
 	let bindTpl = $state({ id: 0, name: '' });
-	let pickerInit = $state({ selected: [], disabledIds: new Set() });
-	let pickerReqSeq = 0;
+	let pickerInit = $state({ selected: [], disabledIds: new Set(), selectedInfo: {} });
+	// $state 必需：ProductPickerModal 的 key 依赖它，弹窗未关时切换模版要靠它变化触发组件重建（重置勾选）
+	let pickerReqSeq = $state(0);
 	// 最近一次成功打开选择器的请求序号（saveBind 守卫用）
 	let pickerInitSeq = 0;
 
@@ -362,7 +363,11 @@
 	// 确定回调：PUT 全量保存绑定；成功关窗刷新列表，失败抛错由组件保持弹窗并提示。
 	// 打开选择器的请求序号一并纳入守卫：确认时若已有更新的打开操作，本次绑定目标已过期，不再回写
 	async function saveBind(ids) {
-		if (pickerInitSeq !== pickerReqSeq) return;
+		// 守卫命中说明确认时已有更新的打开操作（绑定目标变更）：提示用户重新选择，不再静默丢弃
+		if (pickerInitSeq !== pickerReqSeq) {
+			showToast('绑定目标已变更，请重新选择');
+			return;
+		}
 		await api(`/api/batch-templates/${bindTpl.id}/products`, {
 			method: 'PUT',
 			body: JSON.stringify({ product_ids: ids })
@@ -535,6 +540,7 @@
 
 {#if showPicker}
 	<ProductPickerModal
+		key={pickerReqSeq}
 		bind:open={showPicker}
 		title={`绑定商品 - ${bindTpl.name}`}
 		selected={pickerInit.selected}

@@ -79,18 +79,25 @@
 	let checked = $state(new Set());
 	let checkedInfo = $state({}); // id -> {name, code, unit}，用于「查看已选」面板展示
 
+	// selected/selectedInfo 变化时同步重建勾选：组件实例被复用（如绑定弹窗未关时切换模版，
+	// key 未触发重建）时，仅靠 onMount 初始化会导致勾选残留为上一个模版的状态（H3）。
+	// 用 $effect 保证无论实例是否重建，勾选始终跟随调用方传入的 selected。
+	$effect(() => {
+		const next = new Set(selected);
+		const nextInfo = {};
+		for (const id of selected) {
+			// 回显项的名称/编码来自调用方（已选面板展示用），避免显示"商品#id"兜底
+			if (selectedInfo[id]) nextInfo[id] = selectedInfo[id];
+		}
+		checked = next;
+		checkedInfo = nextInfo;
+	});
+
 	onMount(async () => {
 		try {
 			cats = await api('/api/categories');
 		} catch (e) {
 			// 分类加载失败不阻塞选择（仍可在"全部分类"下勾选）
-		}
-		for (const id of selected) {
-			checked = new Set(checked).add(id);
-			// 回显项的名称/编码来自调用方（已选面板展示用），避免显示"商品#id"兜底
-			if (selectedInfo[id] && !checkedInfo[id]) {
-				checkedInfo = { ...checkedInfo, [id]: selectedInfo[id] };
-			}
 		}
 		await loadProducts();
 	});
