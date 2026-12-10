@@ -1,5 +1,5 @@
 <script>
-	import { api } from '$lib/api';
+	import { api, fmtDT } from '$lib/api';
 	import { session } from '$lib/session.svelte.js';
 	import DataTable from '$lib/DataTable.svelte';
 	import ImportModal from '$lib/ImportModal.svelte';
@@ -227,9 +227,9 @@
 	{:else if col.key === 'level'}{levelName(row.level)}
 	{:else if col.key === 'parent_name'}{row.parent_name || '-'}
 	{:else if col.key === 'created_by'}{row.created_by || '-'}
-	{:else if col.key === 'created_at'}{row.created_at || '-'}
+	{:else if col.key === 'created_at'}{fmtDT(row.created_at)}
 	{:else if col.key === 'updated_by'}{row.updated_by || '-'}
-	{:else if col.key === 'updated_at'}{row.updated_at || '-'}
+	{:else if col.key === 'updated_at'}{fmtDT(row.updated_at)}
 	{/if}
 {/snippet}
 

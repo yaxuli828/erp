@@ -1,5 +1,5 @@
 <script>
-	import { api } from '$lib/api';
+	import { api, fmtDT } from '$lib/api';
 	import { session } from '$lib/session.svelte.js';
 	import DataTable from '$lib/DataTable.svelte';
 	import Combobox from '$lib/Combobox.svelte';
@@ -385,6 +385,7 @@
 		{#if session.can('btn:batch_template:delete')}
 			<button class="danger" onclick={() => remove(row)}>删除</button>
 		{/if}
+	{:else if col.key === 'created_at' || col.key === 'updated_at'}{fmtDT(row[col.key])}
 	{:else}{row[col.key]}
 	{/if}
 {/snippet}

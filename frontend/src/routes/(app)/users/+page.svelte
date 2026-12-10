@@ -1,5 +1,5 @@
 <script>
-	import { api } from '$lib/api';
+	import { api, fmtDT } from '$lib/api';
 	import { session } from '$lib/session.svelte.js';
 	import DataTable from '$lib/DataTable.svelte';
 	import ImportModal from '$lib/ImportModal.svelte';
@@ -306,9 +306,9 @@
 	{:else if col.key === 'roles'}
 		{#each row.roles as rc (rc)}<span class="tag">{rc}</span>{/each}
 	{:else if col.key === 'created_by'}{row.created_by || '-'}
-	{:else if col.key === 'created_at'}{row.created_at || '-'}
+	{:else if col.key === 'created_at'}{fmtDT(row.created_at)}
 	{:else if col.key === 'updated_by'}{row.updated_by || '-'}
-	{:else if col.key === 'updated_at'}{row.updated_at || '-'}
+	{:else if col.key === 'updated_at'}{fmtDT(row.updated_at)}
 	{:else if col.key === 'ops'}
 		{#if session.can('btn:permission:update')}
 			<button onclick={() => startEditUser(row)}>编辑</button>
