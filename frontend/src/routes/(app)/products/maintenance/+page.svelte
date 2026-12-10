@@ -40,6 +40,9 @@
 	let addForm = $state({ name: '', category_id: 0, unit: '', spec: '', brand: '', barcode: '', extras: [], multi_unit: false, convRows: [] });
 	let units = $state([]);
 	let unitsOk = $state(false);
+	// 按别名显示单位（仅影响下拉展示与选中后回显，存库值始终是单位名本身）
+	let addAlias = $state(false);
+	let editAlias = $state(false);
 
 	// ---- 分页 ----
 	let page = $state(1);
@@ -61,12 +64,13 @@
 	const unitItems = $derived(
 		units
 			.filter((u) => u.unit_type === (addType === 'weight' ? 'weight' : 'count'))
-			.map((u) => ({ value: u.name, label: u.name }))
+			// 按别名显示：有别名用别名做展示文案，存库值仍是单位名；无别名回退单位名
+			.map((u) => ({ value: u.name, label: addAlias && u.alias ? u.alias : u.name, text: addAlias && u.alias ? u.alias : u.name }))
 	);
 	const editUnitItems = $derived(
 		units
 			.filter((u) => u.unit_type === (editProd?.product_type === 'weight' ? 'weight' : 'count'))
-			.map((u) => ({ value: u.name, label: u.name }))
+			.map((u) => ({ value: u.name, label: editAlias && u.alias ? u.alias : u.name, text: editAlias && u.alias ? u.alias : u.name }))
 	);
 
 	function loadUnits() {
@@ -134,6 +138,7 @@
 		// 左侧树当前选中的一/二级分类不可挂商品：仅当选中项是三级分类时才预填
 		const sel = cats.find((c) => c.id === selectedId);
 		addForm = { name: '', category_id: sel && sel.level === 3 ? selectedId : 0, unit: '', spec: '', brand: '', barcode: '', extras: [], multi_unit: false, convRows: [] };
+		addAlias = false;
 		showAdd = true;
 		// 单位下拉需要单位数据；无 menu:units 权限时降级为手输
 		loadUnits();
@@ -145,6 +150,7 @@
 		const seq = ++editReqSeq;
 		showEdit = true;
 		editProd = null;
+		editAlias = false;
 		loadUnits();
 		try {
 			const prod = await api(`/api/products/${row.id}`);
@@ -585,10 +591,16 @@
 									<input bind:value={editForm.unit} />
 								{/if}
 							</label>
-							<label class="mu-switch mu-float">
-								<input type="checkbox" bind:checked={editForm.multi_unit} />
-								开启多单位
-							</label>
+							<div class="unit-sw-row">
+								<label class="mu-switch">
+									<input type="checkbox" bind:checked={editAlias} />
+									按别名显示单位
+								</label>
+								<label class="mu-switch mu-float">
+									<input type="checkbox" bind:checked={editForm.multi_unit} />
+									开启多单位
+								</label>
+							</div>
 						</div>
 						<label>规格<input bind:value={editForm.spec} /></label>
 						<label>品牌<input bind:value={editForm.brand} placeholder="可留空" /></label>
@@ -624,7 +636,7 @@
 					<label>所属分类 *
 						<CategoryTreeSelect cats={tree} bind:value={addForm.category_id} placeholder="选择分类（仅三级可选）" />
 					</label>
-					<!-- 基本单位标签与其余字段对齐（沿用 .modal label 样式）；开关绝对定位到标签行右端，不占文档流 -->
+					<!-- 基本单位标签与其余字段对齐（沿用 .modal label 样式）；「按别名显示单位」在标签行右端、「开启多单位」靠最右，均不占文档流 -->
 					<div class="grid-cell">
 						<label class="unit-label">基本单位 *
 							{#if unitsOk}
@@ -633,10 +645,16 @@
 								<input bind:value={addForm.unit} placeholder={addType === 'weight' ? '如 kg（需为计重单位）' : '如 个（需为计数单位）'} />
 							{/if}
 						</label>
-						<label class="mu-switch mu-float">
-							<input type="checkbox" bind:checked={addForm.multi_unit} />
-							开启多单位
-						</label>
+						<div class="unit-sw-row">
+							<label class="mu-switch">
+								<input type="checkbox" bind:checked={addAlias} />
+								按别名显示单位
+							</label>
+							<label class="mu-switch mu-float">
+								<input type="checkbox" bind:checked={addForm.multi_unit} />
+								开启多单位
+							</label>
+						</div>
 					</div>
 					<label>规格<input bind:value={addForm.spec} /></label>
 					<label>品牌<input bind:value={addForm.brand} placeholder="可留空" /></label>
@@ -752,6 +770,9 @@
 	   开关绝对定位浮在标签行右端，不占文档流、不挤压字段 */
 	.grid-cell { position: relative; }
 	.grid-cell .mu-float { position: absolute; top: 0; right: 0; margin-bottom: 0; }
+	/* 基本单位标签行的开关组：「按别名显示单位」在左、「开启多单位」靠最右，整行绝对定位浮于标签行右端 */
+	.unit-sw-row { position: absolute; top: 0; right: 0; display: flex; gap: 0.8rem; }
+	.unit-sw-row .mu-switch { margin-bottom: 0; }
 	.bc-group { display: flex; flex-direction: column; }
 	/* 附加条码入口：绝对定位浮在主条码标签行右端（与基本单位/开启多单位同模式），蓝色下划线 */
 	.bc-float { position: absolute; top: 0; right: 0; padding: 0; border: none; background: none; color: #1677ff; font-size: 0.85rem; text-decoration: underline; cursor: pointer; white-space: nowrap; }
