@@ -184,7 +184,7 @@ async fn import(
                 result.failed.push(UserFailedRow { row: i + 1, cols, reason: format!("显示名最长 {DISPLAY_NAME_MAX} 位") });
                 continue;
             }
-            if item.password.trim().len() < 6 || item.password.len() > PASSWORD_MAX {
+            if check_password_len(&item.password).is_err() {
                 result.failed.push(UserFailedRow { row: i + 1, cols, reason: "密码长度须在 6–72 位之间".into() });
                 continue;
             }

@@ -321,6 +321,8 @@ async function main() {
 		check('不能取消自己的管理员角色 400', r.status === 400, r.data);
 		r = await api('POST', '/api/users/import', { items: [{ username: 'u2', password: '123456', display_name: '用户二', role: '' }] });
 		check('用户导入 1 条成功', r.status === 200 && r.data.created === 1, r.data);
+		r = await api('POST', '/api/users/import', { items: [{ username: '密码码点', password: '密'.repeat(25) }] });
+		check('导入 CJK 25 字密码成功（码点口径）', r.status === 200 && r.data.created === 1, r.data);
 
 		// ---- 角色 / 权限 ----
 		r = await api('GET', '/api/roles');
