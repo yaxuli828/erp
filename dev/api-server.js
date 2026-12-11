@@ -1767,8 +1767,17 @@ async function ensureBtVisible(auth, id) {
 		if ([...display].length > DISPLAY_NAME_MAX) throw new ApiError(400, `显示名最长 ${DISPLAY_NAME_MAX} 位`);
 		const [dup] = await pool.query('SELECT id FROM users WHERE username = ?', [username]);
 		if (dup.length) throw new ApiError(400, `用户名 ${username} 已存在`);
-		// 与 Rust 后端一致：创建用户持全局管理员锁，与删除/改角色串行化
-		const id = await withAdminLock((conn) => createUser({ ...body, username, display_name: display }, conn, auth.username));
+		// 与 Rust/import 口径统一：仅角色集含 admin（ci）才持全局管理员锁——
+		// 创建非 admin 用户不改变管理员数量，无需与删除/改角色串行化。
+		// 非数组/空 role_ids 不查库直接免锁（mysql2 对空数组会展开成语法错误的 IN ()）
+		const roleIds = Array.isArray(body.role_ids) ? body.role_ids : [];
+		const [roleRows] = roleIds.length
+			? await pool.query('SELECT code FROM roles WHERE id IN (?)', [roleIds])
+			: [[]];
+		const needAdminLock = roleRows.some((r) => String(r.code).toLowerCase() === 'admin');
+		const id = needAdminLock
+			? await withAdminLock((conn) => createUser({ ...body, username, display_name: display }, conn, auth.username))
+			: await createUser({ ...body, username, display_name: display }, pool, auth.username);
 		return send(res, 200, await userOut(id));
 	}
 	if (p === '/api/users/import' && m === 'POST') {

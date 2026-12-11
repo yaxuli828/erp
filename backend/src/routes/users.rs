@@ -425,10 +425,15 @@ async fn create(
     };
 
     let hash = hash_password(&payload.password)?;
-    // 与删除/改角色串行化，防止并发制造管理员数量竞态。
+    // 与 import/update 口径统一：仅角色集含 admin（ci 判定，与 import has_admin_row 一致）
+    // 才取全局管理员锁——创建非 admin 用户不改变管理员数量，无需与删除/改角色串行化。
     // 临界区包在内层 async 块中，块结束后无条件显式释放管理员锁
     // （命名锁不随连接归还池而消失，禁止依赖 drop"自动释放"）。
-    let mut admin_lock = crate::routes::AdminLock::acquire(&state.db).await?;
+    let mut admin_lock = if role_codes.iter().any(|c| c.eq_ignore_ascii_case("admin")) {
+        Some(crate::routes::AdminLock::acquire(&state.db).await?)
+    } else {
+        None
+    };
     let created: AppResult<i64> = async {
         let mut tx = state.db.begin().await?;
         let res = sqlx::query(
@@ -472,7 +477,9 @@ async fn create(
         Ok(id)
     }
     .await;
-    admin_lock.release().await;
+    if let Some(lock) = admin_lock.as_mut() {
+        lock.release().await;
+    }
     let id = created?;
 
     Ok(Json(to_out(&state, id).await?))
