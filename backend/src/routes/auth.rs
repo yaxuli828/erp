@@ -268,7 +268,13 @@ async fn register(
     .await
     {
         Ok(rows) => role_codes = rows.into_iter().map(|r| r.0).collect(),
-        Err(e) => tracing::warn!("register 回包角色查询失败，降级返回空角色: {e:?}"),
+        Err(e) => {
+            // 降级按 admin 兜底：注册首个用户必为管理员（admin 角色绑定在同一已提交事务内），
+            // 角色查询失败时回包 roles 置 ["admin"]，经下方 is_admin 兜底逻辑得 is_admin=true，
+            // 与 Node register 降级回包同形（设计批次 1B M1）
+            tracing::warn!("register 回包角色查询失败，降级按 admin 兜底: {e:?}");
+            role_codes = vec!["admin".to_string()];
+        }
     }
     // is_admin 兜底：权限查询失败而角色查询成功时，若角色集含 admin
     // 仍按超管处理，避免回包 roles=["admin"] 却 is_admin=false 自相矛盾

@@ -463,7 +463,9 @@ async function handle(req, res, url, body) {
 				try {
 					user = await loadUserInfo(r.insertId);
 				} catch {
-					user = null;
+					// 降级兜底（与 Rust register 同形）：注册已成功落库且首个用户必为 admin——
+					// 回读失败时构造已知真实的兜底对象而非 null（token 仍可交付，/me 可补齐）
+					user = { id: r.insertId, username, display_name: displayName, role: 'admin', roles: ['admin'], permissions: [], is_admin: true };
 				}
 				return send(res, 200, { token, user });
 			} catch (e) {
