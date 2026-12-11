@@ -190,7 +190,8 @@ async function loadUserInfo(userId) {
 		[userId]
 	);
 	const roles = roleRows.map((r) => r.code);
-	const is_admin = roles.includes('admin');
+	// 角色编码 ci 口径（对齐 Rust eq_ignore_ascii_case）：'Admin' 变体同样视为超管
+	const is_admin = roles.some((r) => String(r).toLowerCase() === 'admin');
 	const [permRows] = await pool.query(
 		`SELECT p.code, rp.state FROM user_roles ur
 		 JOIN role_permissions rp ON rp.role_id = ur.role_id
@@ -219,7 +220,8 @@ async function getAuth(req) {
 	const token = header.startsWith('Bearer ') ? header.slice(7) : null;
 	const claims = token ? decodeToken(token) : null;
 	if (!claims) throw new ApiError(401, '登录已过期或令牌无效，请重新登录');
-	return { id: claims.sub, username: claims.username, is_admin: claims.role === 'admin', tv: claims.tv ?? 0 };
+	// 防御：claim 恒为本服务签发的 'admin'/'operator'，归一后比较（ci 口径统一）
+	return { id: claims.sub, username: claims.username, is_admin: String(claims.role ?? '').toLowerCase() === 'admin', tv: claims.tv ?? 0 };
 }
 
 // 登录态校验：token 的 tv 必须与 users.token_version 一致（改过密码即失效）
@@ -1926,7 +1928,7 @@ async function ensureBtVisible(auth, id) {
 						// 防止移除最后一个管理员（自己的场景单独提示）
 						const [hadAdmin] = await conn.query(
 							"SELECT ur.id FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = ? AND r.code = 'admin'", [id]);
-						if (hadAdmin.length && !newCodes.includes('admin')) {
+						if (hadAdmin.length && !newCodes.some((c) => String(c).toLowerCase() === 'admin')) {
 							if (id === auth.id) throw new ApiError(400, '不能取消自己的管理员角色');
 							const [others] = await conn.query(
 								"SELECT ur.user_id FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE r.code = 'admin' AND ur.user_id <> ? LIMIT 1", [id]);
@@ -1943,7 +1945,7 @@ async function ensureBtVisible(auth, id) {
 								throw e;
 							}
 						}
-						await conn.query('UPDATE users SET role = ? WHERE id = ?', [newCodes.includes('admin') ? 'admin' : 'operator', id]);
+						await conn.query('UPDATE users SET role = ? WHERE id = ?', [newCodes.some((c) => String(c).toLowerCase() === 'admin') ? 'admin' : 'operator', id]);
 					}
 					if (displayName !== undefined) await conn.query('UPDATE users SET display_name = ? WHERE id = ?', [displayName, id]);
 					// token_version +1：该用户此前签发的所有 JWT 立即失效，需重新登录（与 Rust 一致）
@@ -2080,7 +2082,7 @@ async function ensureBtVisible(auth, id) {
 			// 与 Rust 后端一致：admin 角色拥有全部权限，不可配置
 			const [rr] = await pool.query('SELECT code FROM roles WHERE id = ?', [id]);
 			if (!rr.length) throw new ApiError(404, '角色不存在');
-			if (rr[0].code === 'admin') throw new ApiError(403, 'admin 角色拥有全部权限，无需配置');
+			if (String(rr[0].code).toLowerCase() === 'admin') throw new ApiError(403, 'admin 角色拥有全部权限，无需配置');
 			// 与 Rust 后端一致：states 必填（Rust 缺失反序列化失败 4xx）；
 			// 若缺省当 {} 处理会静默清空该角色全部权限并 200，属破坏性分叉
 			if (!body.states || typeof body.states !== 'object' || Array.isArray(body.states)) {
