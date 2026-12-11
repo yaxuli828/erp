@@ -458,22 +458,26 @@ async fn create(
     let bc_list = normalize_barcodes(p.barcode.clone(), p.barcodes.clone())?;
     check_barcodes_unique(&state, &bc_list, 0).await?;
 
+    // 商品编码：SP + 10 位序号，经 product_code_seq 行锁原子取号（避免并发下 MAX+1 重复）。
+    // 取号在写事务外独立执行（自动提交，行锁随语句即时释放）：避免写事务全程持有 seq 行锁、
+    // 拉长并发创建串行窗口（与 Node 镜像 api-server.js 取号模式一致）；
+    // 事务失败回滚时序号已耗（LAST_INSERT_ID 不可回退），接受跳号——编码只要求唯一递增
+    let code = {
+        let mut seq_conn = state.db.acquire().await?;
+        sqlx::query("UPDATE product_code_seq SET n = LAST_INSERT_ID(n + 1) WHERE id = 1")
+            .execute(&mut *seq_conn)
+            .await?;
+        let (n,): (i64,) = sqlx::query_as("SELECT CAST(LAST_INSERT_ID() AS SIGNED)")
+            .fetch_one(&mut *seq_conn)
+            .await?;
+        format!("SP{n:010}")
+    };
     let id = {
         // 商品与条码在同一事务写入，避免半截数据；条码唯一键冲突映射为 400。
         // 分类/单位存在性检查与写入同事务且被引用行 FOR UPDATE：
         // 与"删除分类、单位改名/删除"（均锁被引用行）串行化，
         // 防止检查通过后被引用对象被并发修改/删除产生悬空引用
         let mut tx = state.db.begin().await?;
-        // 商品编码：SP + 10 位序号，经 product_code_seq 行锁原子取号（避免并发下 MAX+1 重复）。
-        // 取号在事务内执行：事务失败回滚时序号已耗（LAST_INSERT_ID 不可回退），接受跳号——
-        // 编码只要求唯一递增，跳号无业务影响
-        sqlx::query("UPDATE product_code_seq SET n = LAST_INSERT_ID(n + 1) WHERE id = 1")
-            .execute(&mut *tx)
-            .await?;
-        let (n,): (i64,) = sqlx::query_as("SELECT CAST(LAST_INSERT_ID() AS SIGNED)")
-            .fetch_one(&mut *tx)
-            .await?;
-        let code = format!("SP{n:010}");
         let cat: Option<(i64,)> = sqlx::query_as("SELECT id FROM categories WHERE id = ? AND level = 3 FOR UPDATE")
             .bind(p.category_id)
             .fetch_optional(&mut *tx)
