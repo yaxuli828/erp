@@ -356,6 +356,26 @@ async function main() {
 		r = await api('POST', '/api/users/import', { items: [{ username: 'admin', password: '123456' }] });
 		check('导入重复行文案', r.status === 200 && r.data.failed[0]?.reason === '用户名已存在', r.data);
 
+		// ---- 类型/解析分叉（M9b）：非字符串字段 422（对齐 serde）、损坏 JSON 422、page_size 接受前导 + ----
+		r = await api('POST', '/api/products', { name: 123, category_id: cat3, product_type: 'count', unit: '测试个' });
+		check('非字符串 name 422', r.status === 422, r);
+		r = await api('POST', '/api/users', { username: 123, password: '123456' });
+		check('非字符串 username 422', r.status === 422, r);
+		r = await api('POST', '/api/roles', { code: 123, name: 'x' });
+		check('非字符串 code 422', r.status === 422, r);
+		r = await api('POST', '/api/categories', { name: 456 });
+		check('非字符串分类名 422', r.status === 422, r);
+		// 损坏 JSON（api() 助手会 stringify，需裸 fetch）：
+		{
+			const res = await fetch(BASE + '/api/products', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: '{"name":' });
+			check('损坏 JSON 422', res.status === 422);
+		}
+		r = await api('GET', '/api/units?page_size=+5');
+		check('page_size 接受 +5', r.status === 200 && (r.data.items ?? r.data).length <= 5, r);
+		// %2B 编码的字面 +（URLSearchParams 不解码为空格）：对齐 Rust i64::parse 接受前导 +
+		r = await api('GET', '/api/units?page_size=%2B5');
+		check('page_size 接受 %2B5', r.status === 200 && (r.data.items ?? r.data).length <= 5, r);
+
 		// ---- 角色 / 权限 ----
 		r = await api('GET', '/api/roles');
 		check('角色含 admin', r.status === 200 && r.data.some((x) => x.code === 'admin'));

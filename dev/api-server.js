@@ -142,10 +142,16 @@ function readBody(req, limit = BODY_MAX) {
 			raw += c;
 		});
 		req.on('end', () => {
-			try {
-				resolve(raw ? JSON.parse(raw) : {});
-			} catch {
+			if (!raw) {
+				// 空 body 保持 {}（GET/DELETE 无体依赖此路径；Rust 空体 422 残余分叉记 wiki）
 				resolve({});
+				return;
+			}
+			try {
+				resolve(JSON.parse(raw));
+			} catch {
+				// 与 Rust axum Json 语法错误一致：损坏 JSON 422（原静默当 {} 会绕过字段校验）
+				reject(new ApiError(422, '请求体 JSON 格式不正确'));
 			}
 		});
 		req.on('error', reject);
@@ -167,8 +173,9 @@ function parsePaging(url) {
 	// 传了但非法 → 400，不再静默退化为全表查询
 	const raw = url.searchParams.get('page_size');
 	if (raw === null) return null;
-	// 严格整数解析（对齐 Rust i64::parse）：拒绝 "10.0" / "1e3" / "+5" 等非纯数字形式
-	if (!/^\d+$/.test(raw.trim())) throw new ApiError(400, 'page_size 必须为正整数');
+	// 严格整数解析（对齐 Rust i64::parse：接受前导 +，拒绝 "10.0"/"1e3" 等）；
+	// "+5" 经 URLSearchParams 已解码为 " 5"（trim 后通过），此正则覆盖 %2B5 的字面 + 情形
+	if (!/^\+?\d+$/.test(raw.trim())) throw new ApiError(400, 'page_size 必须为正整数');
 	const ps = Number(raw.trim());
 	if (!(ps > 0)) throw new ApiError(400, 'page_size 必须为正整数');
 	// page 与 Rust 一致：非法/缺省回退 1（不报错）
@@ -281,6 +288,17 @@ function checkPasswordLen(pw) {
 	if ([...s].length < 6 || [...s].length > 72) throw new ApiError(400, '密码长度须在 6–72 位之间');
 }
 
+// serde String 口径：存在但非字符串 → 422（String() 强转绕过校验，与 Rust serde 反序列化失败 422 形成类别分叉）。
+// 缺字段保持既有路径（必填→空→400 / 可选→''），与 Rust missing-field 422 的残余分叉记 wiki 风险清单
+function expectStrReq(v, label) {
+	if (v !== undefined && typeof v !== 'string') throw new ApiError(422, `${label}格式不正确`);
+	return v === undefined ? '' : v;
+}
+function expectStrOpt(v, label) {
+	if (v !== undefined && v !== null && typeof v !== 'string') throw new ApiError(422, `${label}格式不正确`);
+	return v === undefined || v === null ? '' : v;
+}
+
 // 与 Rust 后端一致：字段长度上限（对应 VARCHAR 定义），超长直接 400 避免 1406→500
 const USERNAME_MAX = 64;
 const DISPLAY_NAME_MAX = 64;
@@ -298,7 +316,7 @@ const BT_ATTR_TYPES = ['text', 'textarea', 'enum', 'image', 'video'];
 // 校验模版基本信息，返回 { name, remark }；
 // 长度按码点判定（对齐 Rust chars().count()，用 [...s].length——.length 按 UTF-16 码元会对增补平面字符多计）
 function validateBtTemplate(body) {
-	const name = String(body.name ?? '').trim();
+	const name = expectStrReq(body.name, '模版名称').trim();
 	if (!name) throw new ApiError(400, '模版名称不能为空');
 	if ([...name].length > 64) throw new ApiError(400, '模版名称最长 64 位');
 	const remark = String(body.remark ?? '').trim();
@@ -546,7 +564,7 @@ async function handle(req, res, url, body) {
 		// 与 Rust 后端一致：仅可新增计数单位（计重单位系统内置）
 		if (body.unit_type && body.unit_type !== 'count') throw new ApiError(400, '计重单位由系统内置，不可新增');
 		const { name, alias } = body;
-		const uname = String(name ?? '').trim();
+		const uname = expectStrReq(name, '名称').trim();
 		if (!uname) throw new ApiError(400, '名称不能为空');
 		// 与 Rust 后端一致：units.name VARCHAR(64)、alias VARCHAR(255)，超长先 400 而非 1406→500
 		// 长度按码点判定（对齐 Rust chars().count()，用 [...s].length——.length 按 UTF-16 码元会对增补平面字符多计）
@@ -667,7 +685,7 @@ async function handle(req, res, url, body) {
 			if (!rows.length) throw new ApiError(404, '单位不存在');
 			// 与 Rust 后端一致：系统内置单位 403
 			if (rows[0].source === 'system') throw new ApiError(403, '系统内置单位不可修改');
-			const uname = String(body.name ?? '').trim();
+			const uname = expectStrReq(body.name, '名称').trim();
 			if (!uname) throw new ApiError(400, '名称不能为空');
 			// 与 Rust 后端一致：长度按码点判定（对齐 chars().count()）
 			if ([...uname].length > 64) throw new ApiError(400, '名称最长 64 位');
@@ -765,7 +783,7 @@ async function handle(req, res, url, body) {
 	if (p === '/api/categories' && m === 'POST') {
 		const auth = await getAuth(req);
 		await requirePerm(auth, 'btn:categories:create');
-		const name = String(body.name ?? '').trim();
+		const name = expectStrReq(body.name, '分类名称').trim();
 		if (!name) throw new ApiError(400, '分类名称不能为空');
 		// 与 Rust 后端一致：name 为 VARCHAR(64)（字符口径，chars().count()），超长直接 400 避免 1406→500
 		if ([...name].length > 64) throw new ApiError(400, '分类名称最长 64 位');
@@ -919,7 +937,7 @@ async function handle(req, res, url, body) {
 		const auth = await getAuth(req);
 		if (m === 'PUT') {
 			await requirePerm(auth, 'btn:categories:update');
-			const name = String(body.name ?? '').trim();
+			const name = expectStrReq(body.name, '分类名称').trim();
 			if (!name) throw new ApiError(400, '分类名称不能为空');
 			// 与 create 一致：VARCHAR(64) 字符口径（chars().count()），超长直接 400 避免 1406→500
 			if ([...name].length > 64) throw new ApiError(400, '分类名称最长 64 位');
@@ -1112,7 +1130,7 @@ async function handle(req, res, url, body) {
 		if (type === 'weight') await requirePerm(auth, 'btn:maintenance:create_weight');
 		else if (type === 'count') await requirePerm(auth, 'btn:maintenance:create_count');
 		else throw new ApiError(400, 'product_type 必须为 weight 或 count');
-		const name = String(body.name ?? '').trim();
+		const name = expectStrReq(body.name, '商品名称').trim();
 		if (!name) throw new ApiError(400, '商品名称不能为空');
 		// name/spec/brand 列 VARCHAR(128)：超长先 400（码点口径），避免 MySQL 1406 变 500
 		if ([...name].length > 128) throw new ApiError(400, '商品名称最长 128 位');
@@ -1232,7 +1250,7 @@ async function handle(req, res, url, body) {
 			const [rows] = await pool.query('SELECT product_type FROM products WHERE id = ?', [id]);
 			if (!rows.length) throw new ApiError(404, '商品不存在');
 			const type = rows[0].product_type;
-			const name = String(body.name ?? '').trim();
+			const name = expectStrReq(body.name, '商品名称').trim();
 			if (!name) throw new ApiError(400, '商品名称不能为空');
 			// name/spec/brand 列 VARCHAR(128)：超长先 400（码点口径），避免 MySQL 1406 变 500
 			if ([...name].length > 128) throw new ApiError(400, '商品名称最长 128 位');
@@ -1772,13 +1790,13 @@ async function ensureBtVisible(auth, id) {
 		const auth = await getAuth(req);
 		await requirePerm(auth, 'btn:permission:create');
 		// 与 Rust 后端一致：用户名非空、长度上限（码点）、密码 6–72 位、显示名长度上限
-		const username = String(body.username ?? '').trim();
+		const username = expectStrReq(body.username, '用户名').trim();
 		if (!username) throw new ApiError(400, '用户名不能为空');
 		if ([...username].length > USERNAME_MAX) throw new ApiError(400, `用户名最长 ${USERNAME_MAX} 位`);
 		// 与 Rust serde 一致：password 为 String，非字符串拒绝 422
 		if (typeof body.password !== 'string') throw new ApiError(422, '密码格式不正确');
 		checkPasswordLen(body.password);
-		const display = String(body.display_name ?? '').trim();
+		const display = expectStrOpt(body.display_name, '显示名').trim();
 		if ([...display].length > DISPLAY_NAME_MAX) throw new ApiError(400, `显示名最长 ${DISPLAY_NAME_MAX} 位`);
 		const [dup] = await pool.query('SELECT id FROM users WHERE username = ?', [username]);
 		if (dup.length) throw new ApiError(400, `用户名 ${username} 已存在`);
@@ -1801,6 +1819,8 @@ async function ensureBtVisible(auth, id) {
 		// 与 Rust 后端一致：items 必填且为数组（缺失时 400，不再静默当空导入）
 		if (!Array.isArray(body.items)) throw new ApiError(400, 'items 必填且必须为数组');
 		const items = body.items;
+		// 与 Rust serde Vec<UserImportItem> 一致：行内 username 非字符串整单 422（不再强转放行）
+		items.forEach((it) => expectStrReq(it && it.username, '用户名'));
 		let created = 0;
 		const failed = [];
 		// 与 Rust 后端一致：cols 不回显明文密码（密码列置空）
@@ -1903,7 +1923,7 @@ async function ensureBtVisible(auth, id) {
 				checkPasswordLen(body.password);
 			}
 			// 与 Rust 后端一致：先 trim 再校验并绑定落库（校验用 trim 值、绑定原始值会形成口径分叉）
-			const displayName = body.display_name === undefined ? undefined : String(body.display_name).trim();
+			const displayName = body.display_name === undefined ? undefined : expectStrOpt(body.display_name, '显示名').trim();
 			if (displayName !== undefined && [...displayName].length > DISPLAY_NAME_MAX) {
 				throw new ApiError(400, `显示名最长 ${DISPLAY_NAME_MAX} 位`);
 			}
@@ -2040,7 +2060,7 @@ async function ensureBtVisible(auth, id) {
 		const auth = await getAuth(req);
 		await requirePerm(auth, 'btn:permission:create');
 		// 与 Rust 一致：编码与名称合并校验文案（原拆两条与 Rust 分叉）
-		const code = String(body.code ?? '').trim();
+		const code = expectStrReq(body.code, '角色编码').trim();
 		if (typeof body.name !== 'string') throw new ApiError(422, '角色名称格式不正确');
 		const name = body.name.trim();
 		if (!code || !name) throw new ApiError(400, '编码和名称不能为空');
@@ -2137,7 +2157,7 @@ async function ensureBtVisible(auth, id) {
 			await requirePerm(auth, 'btn:permission:update');
 			// 与 Rust 后端一致：系统内置角色 403
 			if (rows[0].is_system) throw new ApiError(403, '系统内置角色不可修改');
-			const name = String(body.name ?? '').trim();
+			const name = expectStrReq(body.name, '角色名称').trim();
 			if (!name) throw new ApiError(400, '名称不能为空');
 			// 与 Rust 后端一致：roles.name VARCHAR(64)、remark VARCHAR(255)，超长先 400 而非 1406→500
 			if ([...name].length > 64) throw new ApiError(400, '名称最长 64 位');
