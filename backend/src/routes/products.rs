@@ -278,6 +278,10 @@ fn normalize_barcodes(
     let mut push = |raw: Option<&String>, is_primary: i64| -> AppResult<()> {
         let b = raw.map(|s| s.trim()).filter(|s| !s.is_empty()).map(str::to_string);
         if let Some(b) = b {
+            // 条码列 VARCHAR(64)：超长先 400，避免 MySQL 1406 变 500
+            if b.chars().count() > 64 {
+                return Err(AppError::BadRequest("条码最长 64 位".into()));
+            }
             if !seen.insert(b.clone()) {
                 return Err(AppError::BadRequest(format!("条码「{b}」重复")));
             }
@@ -426,6 +430,10 @@ async fn create(
     if name.is_empty() {
         return Err(AppError::BadRequest("商品名称不能为空".into()));
     }
+    // name/spec/brand 列 VARCHAR(128)：超长先 400（码点口径），避免 MySQL 1406 变 500
+    if name.chars().count() > 128 {
+        return Err(AppError::BadRequest("商品名称最长 128 位".into()));
+    }
 
     let unit = p
         .unit
@@ -439,7 +447,13 @@ async fn create(
     }
 
     let spec = p.spec.as_deref().map(str::trim).unwrap_or("").to_string();
+    if spec.chars().count() > 128 {
+        return Err(AppError::BadRequest("规格最长 128 位".into()));
+    }
     let brand = p.brand.as_deref().map(str::trim).unwrap_or("").to_string();
+    if brand.chars().count() > 128 {
+        return Err(AppError::BadRequest("品牌最长 128 位".into()));
+    }
 
     let bc_list = normalize_barcodes(p.barcode.clone(), p.barcodes.clone())?;
     check_barcodes_unique(&state, &bc_list, 0).await?;
@@ -614,6 +628,10 @@ async fn update(
     if name.is_empty() {
         return Err(AppError::BadRequest("商品名称不能为空".into()));
     }
+    // name/spec/brand 列 VARCHAR(128)：超长先 400（码点口径），避免 MySQL 1406 变 500
+    if name.chars().count() > 128 {
+        return Err(AppError::BadRequest("商品名称最长 128 位".into()));
+    }
 
     let unit = p
         .unit
@@ -627,7 +645,13 @@ async fn update(
     }
 
     let spec = p.spec.as_deref().map(str::trim).unwrap_or("").to_string();
+    if spec.chars().count() > 128 {
+        return Err(AppError::BadRequest("规格最长 128 位".into()));
+    }
     let brand = p.brand.as_deref().map(str::trim).unwrap_or("").to_string();
+    if brand.chars().count() > 128 {
+        return Err(AppError::BadRequest("品牌最长 128 位".into()));
+    }
 
     let bc_list = normalize_barcodes(p.barcode.clone(), p.barcodes.clone())?;
     check_barcodes_unique(&state, &bc_list, id).await?;

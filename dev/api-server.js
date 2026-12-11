@@ -986,6 +986,8 @@ async function handle(req, res, url, body) {
 		const push = (raw, isPrimary) => {
 			const b = String(raw ?? '').trim();
 			if (!b) return;
+			// 条码列 VARCHAR(64)：超长先 400，避免 MySQL 1406 变 500
+			if ([...b].length > 64) throw new ApiError(400, '条码最长 64 位');
 			if (seen.has(b)) throw new ApiError(400, `条码「${b}」重复`);
 			seen.add(b);
 			out.push({ barcode: b, is_primary: isPrimary });
@@ -1104,6 +1106,8 @@ async function handle(req, res, url, body) {
 		else throw new ApiError(400, 'product_type 必须为 weight 或 count');
 		const name = String(body.name ?? '').trim();
 		if (!name) throw new ApiError(400, '商品名称不能为空');
+		// name/spec/brand 列 VARCHAR(128)：超长先 400（码点口径），避免 MySQL 1406 变 500
+		if ([...name].length > 128) throw new ApiError(400, '商品名称最长 128 位');
 		const cid = Number(body.category_id);
 		if (!cid) throw new ApiError(400, '请选择分类');
 		const [cat] = await pool.query('SELECT id FROM categories WHERE id = ? AND level = 3', [cid]);
@@ -1117,6 +1121,10 @@ async function handle(req, res, url, body) {
 		if (dup.length) throw new ApiError(400, `该分类下已存在同名商品「${name}」`);
 		const unit = String(body.unit ?? '').trim();
 		if (!unit) throw new ApiError(400, '基本单位不能为空');
+		const spec = String(body.spec ?? '').trim();
+		if ([...spec].length > 128) throw new ApiError(400, '规格最长 128 位');
+		const brand = String(body.brand ?? '').trim();
+		if ([...brand].length > 128) throw new ApiError(400, '品牌最长 128 位');
 		{
 			const [u] = await pool.query('SELECT unit_type FROM units WHERE name = ?', [unit]);
 			if (!u.length) throw new ApiError(400, `单位「${unit}」不存在，请先在单位维护中添加`);
@@ -1163,7 +1171,7 @@ async function handle(req, res, url, body) {
 			const chain = multi ? await validateUnitChain(conn, type, unit, body.units) : [];
 			const [ins] = await conn.query(
 				'INSERT INTO products (code, name, category_id, product_type, unit, spec, brand, multi_unit, created_by, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-				[code, name, cid, type, unit, String(body.spec ?? '').trim(), String(body.brand ?? '').trim(), multi, auth.username, auth.username]
+				[code, name, cid, type, unit, spec, brand, multi, auth.username, auth.username]
 			).catch((e) => {
 				// 同分类同名唯一键兜底：并发竞态时映射为 400
 				if (e.code === 'ER_DUP_ENTRY') throw new ApiError(400, `该分类下已存在同名商品「${name}」`);
@@ -1218,6 +1226,8 @@ async function handle(req, res, url, body) {
 			const type = rows[0].product_type;
 			const name = String(body.name ?? '').trim();
 			if (!name) throw new ApiError(400, '商品名称不能为空');
+			// name/spec/brand 列 VARCHAR(128)：超长先 400（码点口径），避免 MySQL 1406 变 500
+			if ([...name].length > 128) throw new ApiError(400, '商品名称最长 128 位');
 			const cid = Number(body.category_id);
 			if (!cid) throw new ApiError(400, '请选择分类');
 			const [cat] = await pool.query('SELECT id FROM categories WHERE id = ? AND level = 3', [cid]);
@@ -1231,6 +1241,10 @@ async function handle(req, res, url, body) {
 			if (dup.length) throw new ApiError(400, `该分类下已存在同名商品「${name}」`);
 			const unit = String(body.unit ?? '').trim();
 			if (!unit) throw new ApiError(400, '基本单位不能为空');
+			const spec = String(body.spec ?? '').trim();
+			if ([...spec].length > 128) throw new ApiError(400, '规格最长 128 位');
+			const brand = String(body.brand ?? '').trim();
+			if ([...brand].length > 128) throw new ApiError(400, '品牌最长 128 位');
 			{
 				const [u] = await pool.query('SELECT unit_type FROM units WHERE name = ?', [unit]);
 				if (!u.length) throw new ApiError(400, `单位「${unit}」不存在，请先在单位维护中添加`);
@@ -1267,7 +1281,7 @@ async function handle(req, res, url, body) {
 				// 商品自身行锁兼作并发删除兜底：影响 0 行时不能返回 200 空体（Rust 为 404）
 				const [upd] = await conn.query(
 					'UPDATE products SET name = ?, category_id = ?, unit = ?, spec = ?, brand = ?, multi_unit = ?, updated_by = ? WHERE id = ?',
-					[name, cid, unit, String(body.spec ?? '').trim(), String(body.brand ?? '').trim(), multi, auth.username, id]
+					[name, cid, unit, spec, brand, multi, auth.username, id]
 				).catch((e) => {
 					// 同分类同名唯一键兜底：并发竞态时映射为 400
 					if (e.code === 'ER_DUP_ENTRY') throw new ApiError(400, `该分类下已存在同名商品「${name}」`);

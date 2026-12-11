@@ -215,6 +215,14 @@ async function main() {
 		r = await api('DELETE', `/api/units/${geUnit.id}`);
 		check('被商品引用的单位不可删', r.status === 400);
 
+		// 字段长度校验（对应列 VARCHAR(128)/VARCHAR(64)，码点口径，超长 400 而非 1406→500）
+		r = await api('POST', '/api/products', { name: '长'.repeat(129), category_id: cat3, product_type: 'count', unit: '测试个' });
+		check('商品名称超长 400', r.status === 400 && r.data.error === '商品名称最长 128 位', r.data);
+		r = await api('POST', '/api/products', { name: '条码商品甲', category_id: cat3, product_type: 'count', unit: '测试个', barcode: '1'.repeat(65) });
+		check('条码超长 400', r.status === 400 && r.data.error === '条码最长 64 位', r.data);
+		r = await api('POST', '/api/products', { name: '规格商品甲', category_id: cat3, product_type: 'count', unit: '测试个', spec: '规'.repeat(129) });
+		check('规格超长 400', r.status === 400 && r.data.error === '规格最长 128 位', r.data);
+
 		r = await api('GET', '/api/units/convert?from=kg&to=g&qty=2');
 		check('计重换算 kg→g', r.status === 200 && r.data.result === 2000, r.data);
 		r = await api('GET', '/api/units/convert?from=' + encodeURIComponent('个') + '&to=' + encodeURIComponent('测试个'));
