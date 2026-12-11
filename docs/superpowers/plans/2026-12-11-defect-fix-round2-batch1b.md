@@ -31,6 +31,12 @@
 
 本批不引入、仅记录到 wiki 风险清单的残余分叉（均未在设计中点名，不属本批范围）：缺字段 Node 400 vs Rust 422（serde missing field）；必填字段 null；未认证+损坏 JSON 的 401/422 顺序（Node readBody 先于路由）；`convert?qty=abc` Node 422 vs Rust Query 拒绝 400；users import 行内 display_name/role 非字符串强转。
 
+终审补充（批次 1B 收尾审查追加，批次 3 wiki 一并承接）：
+- 损坏 JSON：Node 422 JSON vs Rust axum Json 语法错误 400 纯文本（axum 422 仅限 Json 类型不符；统一需 Rust rejection 层，属对外形状变更）；
+- products spec/brand/unit 非字符串 Node String() 强转放行 vs Rust 422（M9b 同类，未入本批适用面）；
+- users role_ids 非数组 Node 静默忽略 vs Rust serde 422；
+- page_size 大数溢出：Node Number() 钳制 500 返回 200 vs Rust i64::parse 溢出 400。
+
 ---
 
 ### Task 1: M1 register 降级回包同形（Rust + Node）

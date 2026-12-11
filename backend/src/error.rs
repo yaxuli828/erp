@@ -9,7 +9,9 @@ pub enum AppError {
     Database(sqlx::Error),
     NotFound(String),
     BadRequest(String),
-    /// 请求参数类型/格式错误（对齐 serde 反序列化失败的 axum 口径：Json/Query 拒绝亦为 422）
+    /// 请求参数类型/格式错误。注：axum 内建 rejection 口径——Json 类型不符（serde 失败）为 422，
+    /// 但 Json 语法错误与 Query 拒绝为 400 纯文本；本变体用于与 Node 镜像对齐的显式 422 场景
+    /// （如 convert qty 无穷值），非 rejection 统一层（残余分叉由批次 3 收口）
     UnprocessableEntity(String),
     Unauthorized(String),
     Forbidden(String),
