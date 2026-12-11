@@ -9,6 +9,8 @@ pub enum AppError {
     Database(sqlx::Error),
     NotFound(String),
     BadRequest(String),
+    /// 请求参数类型/格式错误（对齐 serde 反序列化失败的 axum 口径：Json/Query 拒绝亦为 422）
+    UnprocessableEntity(String),
     Unauthorized(String),
     Forbidden(String),
     /// 并发冲突（死锁/锁等待超时）：InnoDB 已自动回滚受害事务，数据无损，提示重试
@@ -42,6 +44,7 @@ impl IntoResponse for AppError {
             }
             AppError::NotFound(msg) => (StatusCode::NOT_FOUND, msg),
             AppError::BadRequest(msg) => (StatusCode::BAD_REQUEST, msg),
+            AppError::UnprocessableEntity(msg) => (StatusCode::UNPROCESSABLE_ENTITY, msg),
             AppError::Unauthorized(msg) => (StatusCode::UNAUTHORIZED, msg),
             AppError::Forbidden(msg) => (StatusCode::FORBIDDEN, msg),
             AppError::Conflict(msg) => (StatusCode::CONFLICT, msg),

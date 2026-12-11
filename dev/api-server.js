@@ -1043,7 +1043,11 @@ async function handle(req, res, url, body) {
 				// 皮重可留空（缺省 0，净重即毛重；与 Rust unwrap_or(0.0) 同口径）
 				tare = u.tare_weight == null ? 0 : Number(u.tare_weight);
 				if (!(gross > 0)) throw new ApiError(400, '毛重须大于 0');
+				// is_finite 检查置于既有比较后：JSON.parse('1e400') 产出 Infinity 会穿透 > 比较，
+				// 须显式拦截防无穷值入库（与 Rust 防御性钉住同文案）
+				if (!Number.isFinite(gross)) throw new ApiError(400, '毛重须为有限数值');
 				if (!(tare >= 0)) throw new ApiError(400, '皮重须为不小于 0 的数值');
+				if (!Number.isFinite(tare)) throw new ApiError(400, '皮重须为有限数值');
 				if (!(gross > tare)) throw new ApiError(400, '毛重须大于皮重');
 				net = gross - tare;
 			} else {
@@ -1052,6 +1056,8 @@ async function handle(req, res, url, body) {
 				if (fromType !== 'count' || toType !== 'count') throw new ApiError(400, `第 ${i + 1} 级转换须为计数单位之间的转换`);
 				qty = Number(u.qty);
 				if (!(qty > 0)) throw new ApiError(400, `第 ${i + 1} 级转换的数量倍数须大于 0`);
+				// is_finite 检查置于既有比较后（同毛重/皮重口径）
+				if (!Number.isFinite(qty)) throw new ApiError(400, `第 ${i + 1} 级转换的数量倍数须为有限数值`);
 			}
 			out.push({ sort_order: i, from_unit: prevTo, to_unit: to, qty, gross_weight: gross, tare_weight: tare, net_weight: net });
 			prevTo = to;

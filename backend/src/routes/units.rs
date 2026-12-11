@@ -461,6 +461,11 @@ async fn convert(
     // 校验登录态（token_version）：改过密码的旧令牌不得再调用
     crate::routes::rbac::check_token_version(&state.db, &auth).await?;
     let qty = q.qty.unwrap_or(1.0);
+    // is_finite 防御：?qty=inf/NaN 可被 f64 解析接受，无穷值令结果序列化失败变 500；
+    // 与 Node 端 Number.isFinite 口径一致（422）
+    if !qty.is_finite() {
+        return Err(AppError::UnprocessableEntity("qty 必须为数字".into()));
+    }
 
     let from: Unit = sqlx::query_as::<_, Unit>(
         "SELECT id, name, unit_type, base_rate, source, alias, created_by, updated_by,

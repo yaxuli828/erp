@@ -196,9 +196,17 @@ async fn validate_unit_chain(
             if !(gross > 0.0) {
                 return Err(AppError::BadRequest("毛重须大于 0".into()));
             }
+            // is_finite 防御性钉住：serde_json 对越界 JSON 字面量已 422，
+            // 此处与 Node（JSON.parse 产出 Infinity）同口径拦截无穷值
+            if !gross.is_finite() {
+                return Err(AppError::BadRequest("毛重须为有限数值".into()));
+            }
             // 皮重可留空（缺省 0，净重即毛重）；填了则须为不小于 0 的数值
             if !(tare >= 0.0) {
                 return Err(AppError::BadRequest("皮重须为不小于 0 的数值".into()));
+            }
+            if !tare.is_finite() {
+                return Err(AppError::BadRequest("皮重须为有限数值".into()));
             }
             if !(gross > tare) {
                 return Err(AppError::BadRequest("毛重须大于皮重".into()));
@@ -221,6 +229,13 @@ async fn validate_unit_chain(
             if !(qty > 0.0) {
                 return Err(AppError::BadRequest(format!(
                     "第 {} 级转换的数量倍数须大于 0",
+                    i + 1
+                )));
+            }
+            // is_finite 防御性钉住（同毛重/皮重：与 Node JSON.parse Infinity 同口径）
+            if !qty.is_finite() {
+                return Err(AppError::BadRequest(format!(
+                    "第 {} 级转换的数量倍数须为有限数值",
                     i + 1
                 )));
             }

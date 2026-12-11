@@ -242,6 +242,19 @@ async function main() {
 		});
 		check('计重→计重链被拒 400', r.status === 400, r.data);
 
+		// ---- 无穷值穿透（M6）：JSON.stringify(Infinity) 产出 "null"，须以裸 JSON 文本发送 1e400 ----
+		const postInf = (jsonBody) => fetch(BASE + '/api/products', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+			body: jsonBody,
+		}).then(async (res) => ({ status: res.status, data: await res.json().catch(() => null) }));
+		r = await postInf(`{"name":"无穷毛重商品","category_id":${cat3},"product_type":"weight","unit":"kg","multi_unit":true,"units":[{"to_unit":"测试个","gross_weight":1e400}]}`);
+		check('毛重无穷值 400', r.status === 400 && r.data?.error === '毛重须为有限数值', r.data);
+		r = await postInf(`{"name":"无穷倍数商品","category_id":${cat3},"product_type":"count","unit":"测试个","multi_unit":true,"units":[{"to_unit":"测试箱","qty":1e400}]}`);
+		check('数量倍数无穷值 400', r.status === 400 && r.data?.error === '第 1 级转换的数量倍数须为有限数值', r.data);
+		r = await api('GET', '/api/units/convert?from=kg&to=g&qty=inf');
+		check('convert qty 无穷 422', r.status === 422 && r.data.error === 'qty 必须为数字', r);
+
 		// ---- H2：被多单位链引用的单位删除/改名 → 400（原 1452→500） ----
 		r = await api('POST', '/api/units', { name: '链单甲', alias: '' });
 		check('建链单位甲', r.status === 200, r.data);
