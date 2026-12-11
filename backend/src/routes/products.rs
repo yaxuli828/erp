@@ -798,14 +798,29 @@ async fn remove(
     }
     // 条码与商品在同一事务删除：避免"删条码成功、删商品失败"留下孤儿条码占唯一键
     let mut tx = state.db.begin().await?;
+    // 先锁商品自身行再删条码：与 update「商品→条码」锁序一致，避免与并发更新形成
+    // 锁序反转死锁环；兼作并发删除兜底（下方 rows_affected 判定）
+    let self_row: Option<(i64,)> = sqlx::query_as("SELECT id FROM products WHERE id = ? FOR UPDATE")
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+    if self_row.is_none() {
+        return Err(AppError::NotFound("商品不存在".into()));
+    }
+    // product_units.product_id 外键为 ON DELETE CASCADE：商品删除时转换链行随之静默解绑——
+    // 预期语义（链随商品消亡，无残留）；条码无外键，须同事务显式删除避免孤儿条码占唯一键
     sqlx::query("DELETE FROM product_barcodes WHERE product_id = ?")
         .bind(id)
         .execute(&mut *tx)
         .await?;
-    sqlx::query("DELETE FROM products WHERE id = ?")
+    // rows_affected 判定：持锁后正常必 >0，为 0 说明并发删除竞态，返回 404 而非假 204
+    let del = sqlx::query("DELETE FROM products WHERE id = ?")
         .bind(id)
         .execute(&mut *tx)
         .await?;
+    if del.rows_affected() == 0 {
+        return Err(AppError::NotFound("商品不存在".into()));
+    }
     tx.commit().await?;
     Ok(axum::http::StatusCode::NO_CONTENT)
 }

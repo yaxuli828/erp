@@ -1327,8 +1327,15 @@ async function handle(req, res, url, body) {
 			const conn = await pool.getConnection();
 			try {
 				await conn.beginTransaction();
+				// 先锁商品自身行再删条码：与 update「商品→条码」锁序一致，避免死锁环；兼作并发删除兜底
+				const [selfRow] = await conn.query('SELECT id FROM products WHERE id = ? FOR UPDATE', [id]);
+				if (!selfRow.length) throw new ApiError(404, '商品不存在');
+				// product_units.product_id 外键 ON DELETE CASCADE：商品删除时转换链行随之静默解绑——预期语义；
+				// 条码无外键，须同事务显式删除避免孤儿条码占唯一键
 				await conn.query('DELETE FROM product_barcodes WHERE product_id = ?', [id]);
-				await conn.query('DELETE FROM products WHERE id = ?', [id]);
+				// affectedRows 判定：持锁后正常必 >0，为 0 说明并发删除竞态，返回 404 而非假 204
+				const [del] = await conn.query('DELETE FROM products WHERE id = ?', [id]);
+				if (!del.affectedRows) throw new ApiError(404, '商品不存在');
 				await conn.commit();
 			} catch (e) {
 				await conn.rollback();
