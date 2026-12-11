@@ -783,7 +783,7 @@ async function handle(req, res, url, body) {
 				parent = prows[0];
 			}
 			const level = parent ? parent.level + 1 : 1;
-			if (level > 3) throw new ApiError(400, '最多三级分类');
+			if (level > 3) throw new ApiError(400, '最多支持三级分类');
 			const [dup] = await conn.query('SELECT id FROM categories WHERE name = ? AND parent_id <=> ?', [name, parent ? parent.id : null]);
 			if (dup.length) throw new ApiError(400, `同级下已存在同名分类`);
 			try {
@@ -1835,7 +1835,7 @@ async function ensureBtVisible(auth, id) {
 					}
 					const [dup] = await conn.query('SELECT id FROM users WHERE username = ?', [username]);
 					if (dup.length) {
-						failed.push({ row: i + 1, cols: colsOf(it), reason: `用户名「${username}」已存在` });
+						failed.push({ row: i + 1, cols: colsOf(it), reason: '用户名已存在' });
 						continue;
 					}
 					// 与 Rust 后端一致：角色编码不存在时该行失败，而非静默建用户。
@@ -1978,7 +1978,7 @@ async function ensureBtVisible(auth, id) {
 		}
 		if (m === 'DELETE') {
 			await requirePerm(auth, 'btn:permission:delete');
-			if (id === auth.id) throw new ApiError(400, '不可删除当前登录用户');
+			if (id === auth.id) throw new ApiError(400, '不能删除自己');
 			const [tgt] = await pool.query('SELECT username FROM users WHERE id = ?', [id]);
 			// 与 Rust 后端一致：用户不存在返回 404
 			if (!tgt.length) throw new ApiError(404, `用户 ${id} 不存在`);
@@ -2050,14 +2050,14 @@ async function ensureBtVisible(auth, id) {
 		const remark = body.remark === undefined || body.remark === null ? '' : String(body.remark);
 		if ([...remark].length > 255) throw new ApiError(400, '备注最长 255 位');
 		const [dup] = await pool.query('SELECT id FROM roles WHERE code = ?', [code]);
-		if (dup.length) throw new ApiError(400, `角色编码「${code}」已经有了，换个编码吧`);
+		if (dup.length) throw new ApiError(400, `角色编码 ${code} 已存在`);
 		let id;
 		try {
 			const [r] = await pool.query('INSERT INTO roles (code, name, remark, is_system, created_by, updated_by) VALUES (?, ?, ?, 0, ?, ?)', [code, name, remark, auth.username, auth.username]);
 			id = r.insertId;
 		} catch (e) {
 			// 与 Rust 后端一致：并发下 code 唯一键冲突兜底为 400
-			if (e.code === 'ER_DUP_ENTRY') throw new ApiError(400, `角色编码「${code}」已经有了，换个编码吧`);
+			if (e.code === 'ER_DUP_ENTRY') throw new ApiError(400, `角色编码 ${code} 已存在`);
 			throw e;
 		}
 		return send(res, 200, await roleOut(id));

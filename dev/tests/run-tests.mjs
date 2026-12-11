@@ -345,6 +345,17 @@ async function main() {
 		r = await api('POST', '/api/users/import', { items: [{ username: '密码码点', password: '密'.repeat(25) }] });
 		check('导入 CJK 25 字密码成功（码点口径）', r.status === 200 && r.data.created === 1, r.data);
 
+		// ---- 文案对齐 Rust（M9a）----
+		r = await api('POST', '/api/categories', { name: '四级分类', parent_id: cat3 });
+		check('三级下建分类文案', r.status === 400 && r.data.error === '最多支持三级分类', r.data);
+		r = await api('POST', '/api/roles', { code: 'admin', name: 'x' });
+		check('角色重名文案', r.status === 400 && r.data.error === '角色编码 admin 已存在', r.data);
+		const meR = await api('GET', '/api/auth/me');
+		r = await api('DELETE', `/api/users/${meR.data.id}`);
+		check('删自己文案', r.status === 400 && r.data.error === '不能删除自己', r.data);
+		r = await api('POST', '/api/users/import', { items: [{ username: 'admin', password: '123456' }] });
+		check('导入重复行文案', r.status === 200 && r.data.failed[0]?.reason === '用户名已存在', r.data);
+
 		// ---- 角色 / 权限 ----
 		r = await api('GET', '/api/roles');
 		check('角色含 admin', r.status === 200 && r.data.some((x) => x.code === 'admin'));
